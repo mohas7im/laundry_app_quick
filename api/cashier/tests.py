@@ -16,13 +16,17 @@ class CashUpTests(OrderFixture):
     def shift(self):
         return body(self.client.get('/api/shifts/current/'))
 
-    def test_cash_needs_an_open_shift(self):
+    def test_cash_opens_a_shift_by_itself(self):
+        # Comfort, like CleanCloud: cash is never blocked; the first cash payment opens the cashier's shift
         Shift.objects.all().delete()
-        res = self.order(payment_method='cash', paid_amount='20')
-        self.assertEqual(error_fields(res), {'payment_method'})
-        self.assertFalse(Order.objects.exists())  # nothing half-saved
-        self.assertIsNone(self.shift())
-        self.assertEqual(self.order(payment_method='card', paid_amount='20').status_code, 201)  # card needs none
+        self.assertEqual(self.order(payment_method='card', paid_amount='20').status_code, 201)
+        self.assertIsNone(self.shift())  # card opens none
+        self.assertEqual(self.order(payment_method='cash', paid_amount='20').status_code, 201)
+        shift = Shift.objects.get()
+        self.assertEqual((shift.opening_float, shift.closed_at), (D('0'), None))
+        self.assertEqual(self.order(payment_method='cash', paid_amount='5').status_code, 201)
+        self.assertEqual(Shift.objects.count(), 1)  # the same shift
+        self.assertEqual(Payment.objects.filter(method='cash', shift=shift).count(), 2)
 
     def test_full_shift_and_cash_up(self):
         Shift.objects.all().delete()
