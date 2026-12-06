@@ -1,0 +1,59 @@
+# Comfort Plus Laundry on the Hostinger VPS (KVM 2, Mumbai).
+# One file, two copies of the app, each its own compose project:
+#   live:  docker compose -p comfort-live --env-file env/live.env up -d --build
+#   test:  docker compose -p comfort-test --env-file env/test.env up -d --build
+# Nothing listens on the internet: Cloudflare Tunnel (cloudflared) is the only way in.
+name: ${APP_NAME:-comfort}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      retries: 10
+    mem_limit: ${DB_MEM:-1g}
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/hostinger/api.Dockerfile
+    restart: unless-stopped
+    env_file: ${APP_ENV_FILE}
+    environment:
+      DJANGO_SETTINGS_MODULE: prod_settings
+      DB_HOST: db
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/auth/csrf/')"]
+      interval: 30s
+      retries: 5
+    mem_limit: ${API_MEM:-1g}
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/hostinger/web.Dockerfile
+    restart: unless-stopped
+    depends_on: [api]
+    mem_limit: 256m
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on: [web]
+    mem_limit: 256m
+
+volumes:
+  pgdata:
