@@ -27,7 +27,12 @@ npm ci && npm run dev
 
 ## Checks (same as CI)
 
+Run from the repo root.
+
 ```bash
-cd api && python manage.py check && python manage.py makemigrations --check --dry-run && python manage.py test
-cd client && npm run lint && npm run build
+# backend
+(cd api && ruff check --select E9,F63,F7,F82 . && python manage.py check && python manage.py makemigrations --check --dry-run && python manage.py test)
+
+# frontend
+(cd client && npm run lint && npm run build)
 ```

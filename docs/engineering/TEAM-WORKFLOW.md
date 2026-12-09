@@ -21,7 +21,7 @@ Roles can be swapped per task if the record shows one model does a job better; t
 4. **PR** with the template filled in.
 5. **CI gate**: backend check, migrations check, tests; frontend lint and build. Red = stop.
 6. **Review gate**: the reviewer posts a review comment on the PR with a verdict: `APPROVE`, `CHANGES` or `BLOCK`. The author fixes and asks again. Max 3 rounds, then the owner decides.
-7. **Merge**: only when CI is green and the reviewer says `APPROVE`. Squash merge.
+7. **Merge**: only when CI is green and the reviewer says `APPROVE`, both for the same (latest) commit. A new push needs a new review. Review rules are read from `main`, so a PR cannot change the rules it is judged by. Squash merge.
 8. **Test site**: deployed to test.comfortlaundry.com with sample data; smoke check (login, new order, payment, collection).
 9. **Owner OK for live**: the owner gets a release summary (template below) and replies OK.
 10. **Live**: deploy with backup first, health check, automatic rollback on failure. CHANGELOG updated.
