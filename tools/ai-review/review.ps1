@@ -24,13 +24,14 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 $OutputEncoding = $utf8
 function Fail($msg) { Write-Error $msg; exit 1 }
 
-$work = Join-Path $env:TEMP ("ai-review-$Pr-" + (Get-Date -Format "yyyyMMddHHmmss"))
+$work = Join-Path $env:TEMP ("ai-review-$Pr-" + (Get-Date -Format "yyyyMMddHHmmss") + "-" + [guid]::NewGuid().ToString("N").Substring(0,8))
 New-Item -ItemType Directory -Force $work | Out-Null
 
 $meta = gh pr view $Pr -R $Repo --json title,body,headRefName,baseRefName,headRefOid,files | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $meta) { Fail "Cannot read PR #$Pr" }
 $sha = $meta.headRefOid
 $base = $meta.baseRefName
+if ($base -ne "main") { Fail "PR #$Pr targets $base. Reviews are only for PRs into main." }
 git fetch -q origin $base $sha 2>$null
 if ($LASTEXITCODE -ne 0) { Fail "Cannot fetch $base and $sha" }
 $baseSha = (git rev-parse "origin/$base").Trim()
@@ -111,7 +112,7 @@ if ($LASTEXITCODE -ne 0) { Fail "Cannot refresh $base. Not posted." }
 $nowBase = (git rev-parse "origin/$base").Trim()
 if ($nowMeta.headRefOid -ne $sha -or $nowBase -ne $baseSha) { Fail "PR #$Pr or $base moved during review. Not posted; run again." }
 
-$body = "### ChatGPT review of ``$($sha.Substring(0,7))```n`n$review`n`n<sub>Independent reviewer (Codex, effort $Effort). Valid only for commit $sha. Merge needs green CI and VERDICT: APPROVE on the same commit. See docs/engineering/TEAM-WORKFLOW.md.</sub>"
+$body = "### ChatGPT review of ``$($sha.Substring(0,7))```n`n$review`n`n<sub>Independent reviewer (Codex, effort $Effort). Valid only for commit $sha on main at $baseSha. Merge needs green CI and VERDICT: APPROVE on the same commit. See docs/engineering/TEAM-WORKFLOW.md.</sub>"
 if ($NoPost) { $body; exit 0 }
 $bodyFile = Join-Path $work "comment.md"
 [IO.File]::WriteAllText($bodyFile, $body, $utf8)
