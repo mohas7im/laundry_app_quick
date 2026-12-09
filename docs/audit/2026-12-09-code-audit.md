@@ -1,7 +1,7 @@
 # Code audit, 2026-12-09 (main @ a6ffd28)
 
 Reviewer: ChatGPT (Codex, read-only). Spot-check: Claude.
-Baseline the same day: 131 backend tests pass, `check` clean, no missing migrations, oxlint 0 errors (15 warnings), build OK.
+Baseline the same day, run on `a6ffd28` (the only later commit on main, `1f29db1`, adds docs and CI only, so the findings still apply): 131 backend tests pass, `check` clean, no missing migrations, oxlint 0 errors (15 warnings), build OK.
 
 ## Claude spot-check
 
@@ -21,6 +21,8 @@ Each item is its own small PR through CI and review. Every money or permission f
 ---
 
 ## ChatGPT audit (as delivered)
+
+Note: for issue 10 the "client-side arithmetic" suggestion below is superseded by the plan above: `orders/pricing.py` stays the only pricing implementation, with the AED 1.01 regression case checked for both the quote and the saved order.
 ## 1. Verdict
 
 Yes. A junior developer can follow the Django domain apps and React feature folders. `api/orders/pricing.py` is particularly clear about how prices, discounts, and inclusive VAT are calculated. The hardest part to maintain is the path from validation to a committed sale. Several checks use an order’s state before locking it, so two individually valid requests can produce an invalid balance. I would keep the architecture, fix the money races first, and address branch isolation before opening branch two. This was a read-only review using your verified test and build baseline.
