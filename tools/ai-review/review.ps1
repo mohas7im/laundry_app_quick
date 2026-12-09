@@ -5,46 +5,57 @@
     powershell -ExecutionPolicy Bypass -File tools/ai-review/review.ps1 -Pr 12
     powershell -ExecutionPolicy Bypass -File tools/ai-review/review.ps1 -Pr 12 -NoPost   # print only
 
-  The reviewer gets: the checklist, the standards, the PR description, the diff and the
-  changed files at the PR head. It runs read-only and does not touch your working copy.
-  Its first line is a verdict: VERDICT: APPROVE | CHANGES | BLOCK
+  The reviewer gets the checklist and standards from main, the PR description, the diff
+  between the PR's base and head commits, and the changed files at the head commit.
+  It runs read-only and does not touch your working copy.
+  Its first line must be: VERDICT: APPROVE | CHANGES | BLOCK
+  -Bootstrap: only for the PR that adds the rules themselves (rules not yet on main).
 #>
 param(
   [Parameter(Mandatory = $true)][int]$Pr,
   [string]$Repo = "mohas7im/laundry_app_quick",
   [string]$Effort = "medium",
-  [switch]$NoPost
+  [switch]$NoPost,
+  [switch]$Bootstrap
 )
 $ErrorActionPreference = "Continue"
-$root = (git rev-parse --show-toplevel).Trim()
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
+function Fail($msg) { Write-Error $msg; exit 1 }
+
 $work = Join-Path $env:TEMP ("ai-review-$Pr-" + (Get-Date -Format "yyyyMMddHHmmss"))
 New-Item -ItemType Directory -Force $work | Out-Null
 
-$meta = gh pr view $Pr -R $Repo --json title,body,headRefName,baseRefName,headRefOid,additions,deletions,changedFiles,files | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or -not $meta) { throw "Cannot read PR #$Pr" }
+$meta = gh pr view $Pr -R $Repo --json title,body,headRefName,baseRefName,headRefOid,files | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $meta) { Fail "Cannot read PR #$Pr" }
 $sha = $meta.headRefOid
-git fetch -q origin $meta.headRefOid 2>$null
+$base = $meta.baseRefName
+git fetch -q origin $base $sha 2>$null
+if ($LASTEXITCODE -ne 0) { Fail "Cannot fetch $base and $sha" }
+$baseSha = (git rev-parse "origin/$base").Trim()
+$mergeBase = (git merge-base $baseSha $sha).Trim()
 
-$diffText = (gh pr diff $Pr -R $Repo) -join "`n"
-if ($LASTEXITCODE -ne 0) { throw "Cannot read the diff of PR #$Pr" }
-if ($diffText.Length -gt 180000) { $diffText = $diffText.Substring(0, 180000) + "`n[diff truncated]" }
+# Diff and files come from fixed commits, so the review matches exactly what was reviewed.
+$diffText = (git diff "$mergeBase..$sha") -join "`n"
+if ($LASTEXITCODE -ne 0) { Fail "Cannot build the diff" }
+$truncated = $false
+if ($diffText.Length -gt 180000) { $truncated = $true; $diffText = $diffText.Substring(0, 180000) + "`n[diff truncated]" }
 
-# Full text of changed files at the PR head, read from git (no checkout).
 $ctx = ""
 foreach ($f in $meta.files) {
   $p = $f.path
   if ($p -match 'package-lock\.json$|/migrations/|\.(png|jpg|svg|ico|lock)$') { continue }
-  $text = (git show "$($meta.headRefOid):$p" 2>$null) -join "`n"
+  $text = (git show "${sha}:$p" 2>$null) -join "`n"
   if ($text -and $text.Length -lt 60000) { $ctx += "`n----- FILE: $p -----`n$text" }
   if ($ctx.Length -gt 200000) { $ctx += "`n[more files omitted]"; break }
 }
 
-# Rules come from the base branch so a PR cannot weaken its own review.
-$base = $meta.baseRefName
-$checklist = (git show "origin/${base}:docs/engineering/REVIEW-CHECKLIST.md" 2>$null) -join "`n"
-if (-not $checklist) { $checklist = Get-Content (Join-Path $root "docs/engineering/REVIEW-CHECKLIST.md") -Raw }
-$standards = (git show "origin/${base}:docs/engineering/STANDARDS.md" 2>$null) -join "`n"
-if (-not $standards) { $standards = Get-Content (Join-Path $root "docs/engineering/STANDARDS.md") -Raw }
+# Rules come from main, so a PR cannot change the rules it is judged by.
+$rulesRef = if ($Bootstrap) { $sha } else { $baseSha }
+$checklist = (git show "${rulesRef}:docs/engineering/REVIEW-CHECKLIST.md" 2>$null) -join "`n"
+$standards = (git show "${rulesRef}:docs/engineering/STANDARDS.md" 2>$null) -join "`n"
+if (-not $checklist -or -not $standards) { Fail "Review rules not found on $base. Use -Bootstrap only for the PR that adds them." }
 
 $prompt = @"
 You are the REVIEWER on a two-model team. Another model wrote this PR. Review it independently and strictly.
@@ -56,15 +67,15 @@ $checklist
 Project standards:
 $standards
 
-PR #${Pr}: $($meta.title)  ($($meta.headRefName) -> $base; +$($meta.additions) -$($meta.deletions), $($meta.changedFiles) files)
+PR #${Pr}: $($meta.title)  ($($meta.headRefName) -> $base, commit $sha)
 
 PR description (requirements first):
 $($meta.body)
 
-Diff:
+Diff ($mergeBase..$sha):
 $diffText
 
-Changed files at the PR head (for context):
+Changed files at commit $sha (for context):
 $ctx
 
 Output: first line exactly 'VERDICT: APPROVE', 'VERDICT: CHANGES' or 'VERDICT: BLOCK'. Then findings as a short Markdown list. Under 500 words.
@@ -72,23 +83,29 @@ Output: first line exactly 'VERDICT: APPROVE', 'VERDICT: CHANGES' or 'VERDICT: B
 
 $promptFile = Join-Path $work "prompt.md"
 $outFile = Join-Path $work "review.md"
+[IO.File]::WriteAllText($promptFile, $prompt, $utf8)
+[IO.File]::ReadAllText($promptFile, $utf8) | codex exec --skip-git-repo-check -s read-only -c "model_reasoning_effort=$Effort" -o $outFile - *> (Join-Path $work "codex.log")
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outFile)) { Fail "Codex produced no review. See $work\codex.log" }
 
-[IO.File]::WriteAllText($promptFile, $prompt, (New-Object System.Text.UTF8Encoding $false))
-Get-Content $promptFile -Raw | codex exec --skip-git-repo-check -s read-only -c "model_reasoning_effort=$Effort" -o $outFile - *> (Join-Path $work "codex.log")
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outFile)) { throw "Codex produced no review. See $work\codex.log" }
-
-$review = Get-Content $outFile -Raw
+$review = [IO.File]::ReadAllText($outFile, $utf8)
 $first = ($review.Trim() -split "`r?`n")[0].Trim()
-if ($first -notmatch '^VERDICT: (APPROVE|CHANGES|BLOCK)$') { throw "Reviewer did not start with a valid verdict line. Not posted. See $outFile" }
+if ($first -notmatch '^VERDICT: (APPROVE|CHANGES|BLOCK)$') { Fail "Reviewer did not start with a valid verdict line. Not posted. See $outFile" }
 $verdict = $first
-# Do not post a review of an old commit.
-$now = (gh pr view $Pr -R $Repo --json headRefOid | ConvertFrom-Json).headRefOid
-if ($now -ne $sha) { throw "PR #$Pr moved from $sha to $now during review. Not posted; run again." }
+if ($truncated -and $verdict -eq "VERDICT: APPROVE") {
+  $verdict = "VERDICT: CHANGES"
+  $review = "VERDICT: CHANGES`n`n- The diff was too large to review in full; split the PR.`n`n(Original reply: $review)"
+}
+
+# Do not post a review of an old commit or an old base.
+$nowMeta = gh pr view $Pr -R $Repo --json headRefOid,baseRefName | ConvertFrom-Json
+git fetch -q origin $base 2>$null
+$nowBase = (git rev-parse "origin/$base").Trim()
+if ($nowMeta.headRefOid -ne $sha -or $nowBase -ne $baseSha) { Fail "PR #$Pr or $base moved during review. Not posted; run again." }
 
 $body = "### ChatGPT review of ``$($sha.Substring(0,7))```n`n$review`n`n<sub>Independent reviewer (Codex, effort $Effort). Valid only for commit $sha. Merge needs green CI and VERDICT: APPROVE on the same commit. See docs/engineering/TEAM-WORKFLOW.md.</sub>"
-if ($NoPost) { $body } else {
-  $bodyFile = Join-Path $work "comment.md"
-  [IO.File]::WriteAllText($bodyFile, $body, (New-Object System.Text.UTF8Encoding $false))
-  gh pr comment $Pr -R $Repo --body-file $bodyFile | Out-Null
-  Write-Output "Posted review on PR #$Pr. $verdict"
-}
+if ($NoPost) { $body; exit 0 }
+$bodyFile = Join-Path $work "comment.md"
+[IO.File]::WriteAllText($bodyFile, $body, $utf8)
+gh pr comment $Pr -R $Repo --body-file $bodyFile | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail "Posting the review comment failed. Review is in $outFile" }
+Write-Output "Posted review on PR #$Pr. $verdict"
