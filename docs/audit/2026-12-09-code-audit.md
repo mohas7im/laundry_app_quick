@@ -5,7 +5,7 @@ Baseline the same day: 131 backend tests pass, `check` clean, no missing migrati
 
 ## Claude spot-check
 
-- Issue 1 confirmed: `PaymentSerializer.validate` compares the amount with `order.balance` before `save()` locks the order with `select_for_update()`, and `save()` does not re-check. Two counters paying at once can over-pay.
+- Issue 1, payment part confirmed (refund and settlement parts still to verify with a failing test): `PaymentSerializer.validate` compares the amount with `order.balance` before `save()` locks the order with `select_for_update()`, and `save()` does not re-check. Two counters paying at once can over-pay.
 - Issues 3 and 6 confirmed by reading `customers/serializers.py` (discount up to 100 %, no separate permission) and `orders/approval.py` (no attempt limit on PINs).
 - The rest are plausible from the code and go on the cleanup list to be confirmed with a failing test before each fix.
 
@@ -16,7 +16,7 @@ Baseline the same day: 131 backend tests pass, `check` clean, no missing migrati
 3. Reporting and display (7, 9, 10).
 4. Structure: split `new-order-page.tsx`, one `PAID_NOW`, import-order fixes in a separate PR.
 
-Each item is its own small PR through CI and review. Items that change what staff see or how money is handled need the owner's OK first.
+Each item is its own small PR through CI and review. Every money or permission fix (including CSRF and PIN limits), and anything that changes what staff see, needs the owner's OK before work starts.
 
 ---
 
