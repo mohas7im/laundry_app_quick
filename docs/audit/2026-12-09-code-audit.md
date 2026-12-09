@@ -13,10 +13,10 @@ Baseline the same day: 131 backend tests pass, `check` clean, no missing migrati
 
 1. Money races (issues 1, 2, 5): validate under the lock, with PostgreSQL concurrency tests. Highest priority.
 2. Permissions (3, 4, 6, 8): standing discount permission, branch-scoped settlement, PIN attempt limit, CSRF on session endpoints.
-3. Reporting and display (7, 9, 10).
+3. Reporting and display (7, 9, 10). For issue 10 the counter will show a quote calculated by the server (`orders/pricing.py`), not a second calculation in the client, with a test that quote and saved amount agree at the half-fils boundary.
 4. Structure: split `new-order-page.tsx`, one `PAID_NOW`, import-order fixes in a separate PR.
 
-Each item is its own small PR through CI and review. Every money or permission fix (including CSRF and PIN limits), and anything that changes what staff see, needs the owner's OK before work starts.
+Each item is its own small PR through CI and review. Every money or permission fix (including CSRF and PIN limits), and anything that changes what staff see, needs the owner's OK before work starts (as in TEAM-WORKFLOW.md).
 
 ---
 
