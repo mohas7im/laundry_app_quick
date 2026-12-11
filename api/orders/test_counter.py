@@ -36,6 +36,29 @@ class CounterExtrasTests(OrderFixture):
         data.update(overrides)
         return self.client.put(f"/api/orders/{order['id']}/", data, format='json')
 
+    def test_price_changes_stay_on_the_timeline(self):
+        # Comfort: every changed price is its own timeline row with the full reason; a later edit that
+        # replaces the lines does not remove it
+        reason = 'Regular customer ' + 'x' * 103  # 120 characters, the longest allowed
+        line = {'item': str(self.kandura.id), 'quantity': '2', 'price_reason': reason}
+        order = body(self.order(lines=[{**line, 'service': str(self.wash.id), 'unit_price': '7.00'},
+                                       {**line, 'service': str(self.dry.id), 'unit_price': '12.00'}]))
+
+        def notes():
+            return sorted(OrderStatusHistory.objects.filter(order=order['id'], note__startswith='Price changed')
+                          .values_list('note', flat=True))
+
+        self.assertEqual(notes(), [f'Price changed: Kandura 15.00 -> 12.00 ({reason})',
+                                   f'Price changed: Kandura 8.50 -> 7.00 ({reason})'])
+        res = self.edit(order)  # back to list prices
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(len(notes()), 2)  # the record of the earlier changes is still there
+        self.assertFalse(Order.objects.get(pk=order['id']).lines.filter(list_price__isnull=False).exists())
+        res = self.edit(order, lines=[{**line, 'service': str(self.wash.id), 'unit_price': '6.00'}])
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(len(notes()), 3)
+        self.assertIn(f'Price changed: Kandura 8.50 -> 6.00 ({reason})', notes())
+
     def test_piece_notes(self):
         res = self.order(lines=[{
             'item': str(self.kandura.id), 'service': str(self.wash.id), 'quantity': '2',

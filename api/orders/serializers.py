@@ -92,15 +92,29 @@ def is_custom_item(item) -> bool:
     return item.name.strip().lower() == CUSTOM_ITEM
 
 
-def price_changes(priced) -> str:
-    """For the timeline: custom items and changed prices of an order."""
-    parts = []
+def price_changes(priced) -> list[str]:
+    """
+    For the timeline: one note per custom item and per changed price. Each fits the note's 200
+    characters in full (reason up to 120, custom name up to 80), so nothing is cut. The timeline rows
+    stay when an edit replaces the lines, so they are the lasting record of who changed which price.
+    """
+    notes = []
     for line, unit_price, _min, _result, list_price in priced:
         if is_custom_item(line['item']):
-            parts.append(f"custom {line['custom_name'].strip()} {unit_price}")
+            notes.append(f"Custom item: {line['custom_name'].strip()} at {unit_price}")
         elif list_price is not None:
-            parts.append(f"{line['item'].name} {list_price} -> {unit_price} ({line['price_reason'].strip()})")
-    return ('Prices: ' + '; '.join(parts)) if parts else ''
+            notes.append(f"Price changed: {line['item'].name[:30]} {list_price} -> {unit_price} "
+                         f"({line['price_reason'].strip()})")
+    return notes
+
+
+def save_price_changes(order, priced, user):
+    """One timeline row per custom item / changed price of the lines just saved."""
+    OrderStatusHistory.objects.bulk_create([
+        OrderStatusHistory(order=order, status=order.status, stage_name=order.stage.name if order.stage_id else '',
+                           note=note, changed_by=user)
+        for note in price_changes(priced)
+    ])
 
 
 class LineInputSerializer(serializers.Serializer):
@@ -116,7 +130,7 @@ class LineInputSerializer(serializers.Serializer):
     # Comfort: a price changed at the counter (with a reason), and custom items (name, price, pieces)
     unit_price = serializers.DecimalField(**MONEY, required=False, allow_null=True,
                                           default=None)
-    price_reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default='')
+    price_reason = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
     custom_name = serializers.CharField(max_length=80, required=False, allow_blank=True, default='')
     custom_pieces = serializers.IntegerField(min_value=1, max_value=50, required=False, default=1)
 
@@ -225,23 +239,25 @@ class OrderInputSerializer(serializers.Serializer):
                 result = price_line(LineInput(unit_price=override, quantity=line['quantity'], upcharges=rates))
                 priced.append((line, override, None, result, None))
                 continue
+            # a catalogue item always needs its list price, changed or not: the record of a changed
+            # price is "list price -> new price (reason)", and that needs the list price
             price = prices.get((item.pk, service.pk))
-            list_unit = None if price is None else (price.express_price if attrs['is_express'] else price.price)
-            if override is None and price is None:
+            if price is None:
                 errors[f'lines[{index}].item'] = f'{item.name} has no {service.name} price.'
                 continue
-            if override is None and list_unit is None:
+            list_unit = price.express_price if attrs['is_express'] else price.price
+            if list_unit is None:
                 errors[f'lines[{index}].item'] = f'{item.name} has no express {service.name} price.'
                 continue
-            # Comfort: a price changed at the counter wins (no minimum); the list price is kept for the record
+            # Comfort: a price changed at the counter wins (no minimum); the list price is kept for the record.
+            # A "changed" price equal to the list price is not a change: the minimum still applies.
             changed = override is not None and override != list_unit
             unit_price = override if changed else list_unit
-            min_price = None if changed or price is None else price.min_price
+            min_price = None if changed else price.min_price
             result = price_line(LineInput(unit_price=unit_price, quantity=line['quantity'], min_price=min_price,
                                           upcharges=rates))
             priced.append((line, unit_price, min_price, result, list_unit if changed else None))
-            if price is not None:
-                extra_days = max(extra_days, price.extra_days)
+            extra_days = max(extra_days, price.extra_days)
 
         # piece tags: names from their lists
         if any(line['pieces'] for line in attrs['lines']):
@@ -383,8 +399,8 @@ class OrderCreateSerializer(OrderInputSerializer):
         self._save_lines(order)
         if data['paid_amount'] > 0:
             record_payment(order, data['paid_amount'], data['payment_method'], user)  # adds to paid_amount
-        OrderStatusHistory.objects.create(order=order, status=Order.Status.RECEIVED, changed_by=user,
-                                          note=price_changes(data['priced'])[:200])
+        OrderStatusHistory.objects.create(order=order, status=Order.Status.RECEIVED, changed_by=user)
+        save_price_changes(order, data['priced'], user)
         self._save_customer_notes()
         return order
 
@@ -435,13 +451,12 @@ class OrderUpdateSerializer(OrderInputSerializer):
         order.lines.all().delete()
         self._save_lines(order)
         note = f'Edited: {data["reason"].strip()}'
-        if price_changes(data['priced']):
-            note += f' · {price_changes(data["priced"])}'
         if data['approver'] is not None:
             note += f' (approved by {data["approver"].full_name})'
         OrderStatusHistory.objects.create(order=order, status=order.status,
                                           stage_name=order.stage.name if order.stage_id else '',
                                           note=note[:200], changed_by=user)
+        save_price_changes(order, data['priced'], user)
         self._save_customer_notes()
         return order
 

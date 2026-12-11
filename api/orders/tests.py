@@ -136,6 +136,26 @@ class OrderApiTests(OrderFixture):
         line = OrderLine.objects.filter(list_price__isnull=False).latest('order__created_at')
         self.assertEqual((str(line.list_price), line.price_reason, str(line.unit_price)),
                          ('15.00', 'Regular customer', '12.00'))
+        self.assertTrue(OrderStatusHistory.objects.filter(
+            order=line.order, note='Price changed: Kandura 15.00 -> 12.00 (Regular customer)').exists())
+        # a "changed" price equal to the list price is no change: the minimum charge (30) still applies
+        res = self.order(lines=[{'item': str(self.laundry.id), 'service': str(self.wash.id), 'quantity': '1',
+                                 'unit_price': '12.00', 'price_reason': 'Same price'}])
+        self.assertEqual(body(res)['total'], '30.00')
+        same = OrderLine.objects.latest('order__created_at')
+        self.assertEqual((same.list_price, same.price_reason, str(same.min_price)), (None, '', '30.00'))
+        # a real change has no minimum
+        res = self.order(lines=[{'item': str(self.laundry.id), 'service': str(self.wash.id), 'quantity': '1',
+                                 'unit_price': '10.00', 'price_reason': 'Small bag'}])
+        self.assertEqual(body(res)['total'], '10.00')
+        # an item with no list price cannot be given one at the counter (the custom item is for that)
+        res = self.order(lines=[{'item': str(self.laundry.id), 'service': str(self.dry.id), 'quantity': '1',
+                                 'unit_price': '5.00', 'price_reason': 'No price yet'}])
+        self.assertIn('has no Dry Clean price', res.data['errors'][0]['description'])
+        # the reason is limited to 120 characters so the timeline note keeps it in full
+        res = self.order(lines=[{'item': str(self.kandura.id), 'service': str(self.dry.id), 'quantity': '1',
+                                 'unit_price': '12.00', 'price_reason': 'x' * 121}])
+        self.assertEqual(res.status_code, 400)
         # express uses the express price and the item's extra days still apply
         res = self.order(is_express=True,
                          lines=[{'item': str(self.kandura.id), 'service': str(self.dry.id), 'quantity': '2'}])
@@ -158,6 +178,8 @@ class OrderApiTests(OrderFixture):
         self.assertEqual(body(res)['total'], '15.00')
         line = OrderLine.objects.get(item=custom)
         self.assertEqual((line.item_name, line.pieces_per_item, line.list_price), ('Abaya with stones', 2, None))
+        self.assertTrue(OrderStatusHistory.objects.filter(
+            order=line.order, note='Custom item: Abaya with stones at 7.50').exists())
         no_price = self.order(lines=[{'item': str(custom.id), 'service': str(self.dry.id), 'quantity': '1',
                                       'custom_name': 'x'}])
         self.assertEqual(no_price.status_code, 400)

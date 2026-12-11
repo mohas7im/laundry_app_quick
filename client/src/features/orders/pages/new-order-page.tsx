@@ -319,10 +319,14 @@ function PosScreen({
   const priced = lines.map((line) => {
     const p = priceOf(line.item, line.service)
     const listUnit = unitPriceOf(line.item, line.service)
-    const changed = line.price !== undefined
-    const unit = changed ? line.price! : listUnit
+    // the same rule as the server: a custom item has only its own price; a catalogue item needs its list
+    // price, and a typed price that equals the list price is no change (the minimum charge still applies)
+    const custom = line.customName !== undefined
+    const changed =
+      line.price !== undefined && (custom || (listUnit !== null && toCents(line.price) !== toCents(listUnit)))
+    const unit = custom ? line.price! : listUnit === null ? null : changed ? line.price! : listUnit
     const total =
-      unit === null || (!p && !changed)
+      unit === null
         ? null
         : lineTotal({
             unitPrice: toCents(unit),
@@ -741,7 +745,7 @@ function PosScreen({
                         )}
                       </Button>
 
-                      {line.price === undefined && (
+                      {line.price === undefined && listUnit !== null && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -828,6 +832,7 @@ function PosScreen({
                           <Input
                             className="h-8"
                             aria-label="Why the price is changed"
+                            maxLength={120}
                             placeholder="Why? e.g. regular customer rate"
                             value={line.priceReason ?? ""}
                             onChange={(e) => updateLine(line.key, { priceReason: e.target.value })}
