@@ -96,7 +96,12 @@ function CustomerForm({
     setErrors({})
     try {
       const payload = { ...values, discount_percent: values.discount_percent.trim() || "0" }
-      const saved = customer ? await updateCustomer(customer.id, payload) : await createCustomer(payload)
+      // An edit sends the type only when it was changed here: saving another field must not
+      // put back a type that someone else changed after this form was opened.
+      const { customer_type, ...otherFields } = payload
+      const saved = !customer
+        ? await createCustomer(payload)
+        : await updateCustomer(customer.id, customer_type === customer.customer_type ? otherFields : payload)
       toast.success(customer ? "Customer updated" : "Customer added")
       onSaved?.(saved)
       onDone()

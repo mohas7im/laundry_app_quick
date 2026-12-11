@@ -2,7 +2,11 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    """Customer type (individual / company). Existing customers become "individual"; reversible."""
+    """
+    Customer type (individual / company). Existing customers become "individual"; reversible.
+    The column keeps a database default, so a server still on the previous version can go on
+    adding customers while the new version is being put live.
+    """
 
     dependencies = [
         ('customers', '0003_preferences_price_list_discount'),
@@ -13,6 +17,6 @@ class Migration(migrations.Migration):
             model_name='customer',
             name='customer_type',
             field=models.CharField(choices=[('individual', 'Individual'), ('company', 'Company')],
-                                   default='individual', max_length=20),
+                                   db_default='individual', default='individual', max_length=20),
         ),
     ]

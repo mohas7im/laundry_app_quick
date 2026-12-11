@@ -17,7 +17,10 @@ class Customer(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120)
     # a person or a company (hotel, salon, …): the owner's reports split money owed by it
-    customer_type = models.CharField(max_length=20, choices=Type.choices, default=Type.INDIVIDUAL)
+    # db_default: the database fills it in too, so a server still running the previous
+    # version during a go-live can keep adding customers
+    customer_type = models.CharField(max_length=20, choices=Type.choices, default=Type.INDIVIDUAL,
+                                     db_default='individual')
     # stored normalised ("+971501234567"): the counter looks customers up by phone
     phone = models.CharField(max_length=20, unique=True)
     email = models.EmailField(blank=True)

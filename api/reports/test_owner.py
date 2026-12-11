@@ -124,6 +124,11 @@ class OwnerReportTests(Base):
         self.assertEqual(report['daily'], [{'date': '2026-11-09', 'sales': '70.00', 'orders': 1},
                                            {'date': '2026-11-10', 'sales': '60.00', 'orders': 1}])
 
+        self.order('10.00', at(10, 5))
+        self.order('10.01', at(10, 5, 13))
+        tie = self.get('summary/?from=2026-10-05&to=2026-10-05')['range']
+        self.assertEqual((tie['sales'], tie['average_order']), ('20.01', '10.01'))  # 10.005: a half rounds up
+
         def bad(query):
             res = self.client.get(f'/api/owner/summary/?{query}')
             self.assertEqual(res.status_code, 400, query)
@@ -138,7 +143,12 @@ class OwnerReportTests(Base):
         self.assertEqual(bad('from=9999-12-31&to=9999-12-31'), {'from'})  # a typing slip, not a crash
         self.assertEqual(bad('from=2026-12-01&to=9999-12-31'), {'to'})
         self.assertEqual(bad('from=0001-01-01&to=2026-12-01'), {'from'})
+        self.assertEqual(bad('from=2026-11-01&from=2026-11-09&to=2026-11-10'), {'from'})  # one of each
+        self.assertEqual(bad('from=2026-11-09&to=2026-11-10&to=2026-11-12'), {'to'})
         self.assertEqual(bad('branch='), {'branch'})                     # an empty branch is not "every branch"
+        self.assertEqual(bad(f'branch=&branch={self.dxb.id}'), {'branch'})   # nor is one sent twice, either way round
+        self.assertEqual(bad(f'branch={self.dxb.id}&branch='), {'branch'})
+        self.assertEqual(bad(f'branch={self.dxb.id}&branch={self.shj.id}'), {'branch'})
         self.assertEqual(bad('branch=dubai'), {'branch'})
         self.assertEqual(bad(f'branch={uuid.uuid4()}'), {'branch'})
 

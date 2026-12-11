@@ -1,3 +1,7 @@
+import uuid
+
+from django.db import connection
+
 from accounts.test_management import PASSWORD, Base, make_role
 from accounts.tests import body, error_fields
 from .models import Customer
@@ -94,8 +98,20 @@ class CustomerApiTests(Base):
             res = self.client.patch(url, {'customer_type': wrong}, format='json')
             self.assertEqual((res.status_code, error_fields(res)), (400, {'customer_type'}), wrong)
         self.assertEqual(Customer.objects.get(pk=hotel['id']).customer_type, 'company')
+        # an edit of another field (what the form sends when the type was not touched) leaves the type alone
+        res = self.client.patch(url, {'phone': '0501234563', 'notes': 'Invoice monthly'}, format='json')
+        self.assertEqual((body(res)['phone'], body(res)['customer_type']), ('0501234563', 'company'))
         res = self.client.patch(url, {'customer_type': 'individual'}, format='json')
         self.assertEqual(body(res)['customer_type'], 'individual')
+
+    def test_database_fills_in_the_type_for_a_server_on_the_previous_version(self):
+        # what an insert from the previous version looks like: it does not know the new column
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO customers (id, name, phone, email, address, notes, preferences, discount_percent,'
+                ' branch_id, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, now(), now())',
+                [uuid.uuid4(), 'Old Server', '+971500000009', '', '', '', '{}', self.dxb.id])
+        self.assertEqual(Customer.objects.get(name='Old Server').customer_type, 'individual')
 
     def test_owner_has_customers_menu(self):
         self.login('owner@shop.com', self.dxb)

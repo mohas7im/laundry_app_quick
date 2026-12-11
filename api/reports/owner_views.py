@@ -22,15 +22,15 @@ MIN_YEAR, MAX_YEAR = 2000, 2100  # a typing slip like year 9999 gets a plain err
 
 def _branch_id(request):
     """The ?branch= to report on. None = every branch: only when the parameter is not sent at all."""
-    if 'branch' not in request.query_params:
+    sent = request.query_params.getlist('branch')
+    if not sent:
         return None
-    raw = request.query_params['branch']
     try:
-        branch = Branch.objects.filter(pk=uuid.UUID(raw)).first()
+        branch = Branch.objects.filter(pk=uuid.UUID(sent[0])).first() if len(sent) == 1 else None
     except ValueError:
         branch = None
     if branch is None:
-        raise serializers.ValidationError({'branch': 'Branch not found.'})
+        raise serializers.ValidationError({'branch': 'Branch not found. Send one branch, or none for every branch.'})
     return branch.id
 
 
@@ -40,8 +40,8 @@ def _range(request, branch_id):
     if 'from' not in params and 'to' not in params:
         return None
     for name in ('from', 'to'):
-        if not params.get(name):
-            raise serializers.ValidationError({name: 'Give both a start date and an end date.'})
+        if len(params.getlist(name)) != 1 or not params[name]:
+            raise serializers.ValidationError({name: 'Give one start date and one end date.'})
     first, last = _day(request, 'from'), _day(request, 'to')
     for name, day in (('from', first), ('to', last)):
         if not MIN_YEAR <= day.year <= MAX_YEAR:
