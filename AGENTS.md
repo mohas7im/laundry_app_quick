@@ -42,7 +42,7 @@ Each rule: where it applies (surface), what must always hold (invariant), and th
 3. **Money**
    - Surface: any code that reads, computes or stores a price, total, VAT, discount or payment amount.
    - Invariant: money and payment amounts are always computed server-side. Client values are never trusted.
-   - Safe alternative: send item ids and quantities from the client, compute amounts in `orders/pricing.py`, and reject or ignore any amount the client sends.
+   - Safe alternative: send item ids and quantities from the client and compute prices, discounts, VAT and totals in `orders/pricing.py`; ignore any such figure the client sends. An amount the customer hands over (for example a part payment) is an input: validate it on the server against the payment rules and the server's own balance before saving.
 
 ## Before you open a PR
 

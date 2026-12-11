@@ -27,8 +27,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: AGENTS.override.md is never committed
         # .gitignore alone does not stop a force-added file, so tracked copies fail here.
+        # Any folder, any letter case: Windows would load "agents.override.md" as the same file.
         run: |
-          tracked="$(git ls-files -- 'AGENTS.override.md' '**/AGENTS.override.md')"
+          tracked="$(git ls-files -- ':(glob,icase)**/AGENTS.override.md')"
           if [ -n "$tracked" ]; then
             echo "::error::AGENTS.override.md must not be committed: $tracked"
             exit 1
