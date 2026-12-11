@@ -22,6 +22,7 @@ PAID_NOW = {Order.PaymentMethod.CASH, Order.PaymentMethod.CARD, Order.PaymentMet
 MONEY = {'max_digits': 10, 'decimal_places': 2}
 
 AUTO_OPENED = 'Opened automatically with the first cash payment or refund.'
+ONE_OPEN_SHIFT = 'shifts_one_open_per_cashier_branch_uq'  # the constraint on cashier.Shift
 
 
 def open_shift(user, branch_id, *, create=False):
@@ -41,14 +42,16 @@ def open_shift(user, branch_id, *, create=False):
             with transaction.atomic():
                 return Shift.objects.create(branch_id=branch_id, opened_by=user, opening_float=Decimal('0'),
                                             notes=AUTO_OPENED)
-        except IntegrityError:
-            # only "one open shift per cashier per branch" is expected here: another request of this
-            # cashier opened it at the same moment. Use that one; if it is already closed again, open anew.
-            shift = mine.first()
+        except IntegrityError as error:
+            # only "one open shift per cashier per branch" is retried: another request of this cashier
+            # opened it at the same moment. Any other database error is raised as it is.
+            if getattr(getattr(error.__cause__, 'diag', None), 'constraint_name', None) != ONE_OPEN_SHIFT:
+                raise
+            shift = mine.first()  # use that one; if it is already closed again, open anew
             if shift is not None:
                 return shift
             if attempt == 2:
-                raise  # not that case after all: do not hide it
+                raise
 
 
 @transaction.atomic
