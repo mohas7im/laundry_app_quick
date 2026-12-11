@@ -11,8 +11,8 @@ Review only. Do not change files.
 
 ## Three rules to check first
 
-1. **Permissions and scoping** - every DRF view/viewset sets explicit permission classes and scopes its queryset to the user's branch and role. Ask: could a user of another branch read or change this?
-2. **Migrations** - reversible and safe for a live table (add nullable or `db_default`, backfill, then constrain). No edits to applied migrations.
+1. **Permissions and scoping** - every DRF view/viewset sets explicit permission classes and scopes its queryset to the user's branch and role. Ask: could a user of another branch read or change this? A view with no branch data (login, health) still sets its permissions explicitly.
+2. **Migrations** - reversible and safe for a live table (add nullable or `db_default`, backfill, then constrain). No edits to applied migrations. A data change that cannot be reversed needs the owner's approval and a written recovery plan in the PR.
 3. **Money** - money and payment amounts are computed server-side (`orders/pricing.py`, Decimal). Client values are never trusted.
 
 ## Then check

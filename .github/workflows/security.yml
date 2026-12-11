@@ -19,6 +19,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  repo-hygiene:
+    name: Repo hygiene (no agent override files)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: AGENTS.override.md is never committed
+        # .gitignore alone does not stop a force-added file, so tracked copies fail here.
+        run: |
+          tracked="$(git ls-files -- 'AGENTS.override.md' '**/AGENTS.override.md')"
+          if [ -n "$tracked" ]; then
+            echo "::error::AGENTS.override.md must not be committed: $tracked"
+            exit 1
+          fi
+
   backend-security:
     name: Backend security (pip-audit, bandit, deploy check)
     runs-on: ubuntu-24.04
@@ -33,14 +48,20 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: api/requirements.txt
-      - run: pip install -r requirements.txt pip-audit==2.10.1 bandit==1.9.4
+      - id: install
+        run: pip install -r requirements.txt pip-audit==2.10.1 bandit==1.9.4
+      # Each check below runs even when an earlier one failed, so one run shows every result.
       - name: Known vulnerabilities in Python dependencies (pip-audit)
-        run: pip-audit -r requirements.txt
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # --strict: a dependency that cannot be audited fails the step instead of being skipped.
+        run: pip-audit --strict -r requirements.txt
       - name: Static security scan (bandit, high severity and high confidence only)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: >-
           bandit -r . --severity-level high --confidence-level high
           --exclude "*/migrations/*,*/tests.py,*/tests/*,*/test_*.py"
       - name: Django deployment check (report-only)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # Runs with the repo's default settings and a throwaway key. No database and no real secret is used.
         # Warnings here describe settings the live site must override; they are listed, not enforced.
         continue-on-error: true
