@@ -4,16 +4,22 @@ from decimal import Decimal
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from django.db import connection
-from django.test import SimpleTestCase
+from django.db import connection, connections
+from django.test import SimpleTestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from rest_framework.test import APIClient
 
+from accounts.models import User
 from accounts.test_management import PASSWORD, Base, make_role
 from accounts.tests import body, error_fields
+from branches.models import Branch
 from catalogue.models import PriceList
 from customers.models import Customer
 from orders.models import Order
-from roles.models import UserRole
+from roles.models import Permission, Role, RolePermission, UserRole
+from roles.seed import ensure_owner_role
+from . import owner_queries
 from .owner_queries import compared_periods
 
 DUBAI = ZoneInfo('Asia/Dubai')
@@ -280,3 +286,43 @@ class OwnerOnlyTests(Base):
         self.login('owner@shop.com')
         UserRole.objects.filter(user=self.owner).delete()  # the token still says "owner"; the database decides
         self.assertEqual(self.statuses(), {403})
+
+
+class SnapshotTests(TransactionTestCase):
+    """
+    With real commits (no test transaction around it): a change someone else saves while a
+    report is being built must not show up in half of it. Makes all the data it needs itself.
+    """
+
+    def test_an_order_cancelled_mid_report_is_in_all_of_it_or_none(self):
+        owner = User.objects.create_user(email='owner@shop.com', password=PASSWORD, full_name='Owner')
+        UserRole.objects.create(user=owner, role=ensure_owner_role(Role, RolePermission, Permission))
+        branch = Branch.objects.create(name='Dubai Marina', code='DXB1')
+        order = Order.objects.create(
+            number='T-0001', branch=branch, created_by=owner, ready_by=timezone.now(),
+            customer=Customer.objects.create(name='Ali', phone='+971500000001', branch=branch),
+            price_list=PriceList.objects.create(name='Walk-in', is_default=True),
+            subtotal=Decimal('100.00'), total=Decimal('100.00'), vat_amount=Decimal('0'))
+        read_daily_sales = owner_queries.daily_sales
+
+        def someone_cancels_the_order_first(*args):
+            other = connections.create_connection('default')  # a second session; it commits at once
+            try:
+                with other.cursor() as cursor:
+                    cursor.execute('UPDATE orders SET status = %s WHERE id = %s', ['cancelled', order.id])
+            finally:
+                other.close()
+            return read_daily_sales(*args)
+
+        client, today = APIClient(), timezone.localdate().isoformat()
+        client.force_authenticate(owner)
+        with mock.patch.object(owner_queries, 'daily_sales', side_effect=someone_cancels_the_order_first):
+            res = client.get(f'/api/owner/summary/?from={today}&to={today}')  # totals are read, then the days
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(Order.objects.get().status, 'cancelled')  # it really was saved during the report
+
+        d = body(res)  # every figure is from the moment before the cancellation
+        self.assertEqual((d['today']['sales'], d['last_30_days'][-1]['sales']), ('100.00', '100.00'))
+        self.assertEqual((d['range']['sales'], d['range']['daily']), ('100.00', [
+            {'date': today, 'sales': '100.00', 'orders': 1}]))
+        self.assertEqual(body(client.get('/api/owner/summary/'))['today']['sales'], '0.00')  # the next report has it

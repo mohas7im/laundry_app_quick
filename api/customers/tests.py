@@ -1,10 +1,12 @@
 import uuid
+from decimal import Decimal
 
 from django.db import connection
 
 from accounts.test_management import PASSWORD, Base, make_role
 from accounts.tests import body, error_fields
 from .models import Customer
+from .serializers import CustomerSerializer
 
 ALL = ['customers.view', 'customers.create', 'customers.edit', 'customers.delete']
 
@@ -103,6 +105,18 @@ class CustomerApiTests(Base):
         self.assertEqual((body(res)['phone'], body(res)['customer_type']), ('0501234563', 'company'))
         res = self.client.patch(url, {'customer_type': 'individual'}, format='json')
         self.assertEqual(body(res)['customer_type'], 'individual')
+
+    def test_edits_of_different_fields_do_not_undo_each_other(self):
+        hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb)
+        stale = Customer.objects.get(pk=hotel.pk)                         # an edit of the notes reads the customer…
+        Customer.objects.filter(pk=hotel.pk).update(customer_type='company', discount_percent=10)  # …someone saves first
+        edit = CustomerSerializer(stale, data={'notes': 'Invoice monthly'}, partial=True)
+        edit.is_valid(raise_exception=True)
+        edit.save()
+        hotel.refresh_from_db()
+        self.assertEqual((hotel.notes, hotel.customer_type, hotel.discount_percent),
+                         ('Invoice monthly', 'company', Decimal('10.00')))
+        self.assertEqual(edit.data['customer_type'], 'company')          # and the answer shows what is saved
 
     def test_database_fills_in_the_type_for_a_server_on_the_previous_version(self):
         # what an insert from the previous version looks like: it does not know the new column

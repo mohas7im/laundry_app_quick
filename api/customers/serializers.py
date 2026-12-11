@@ -46,6 +46,18 @@ class CustomerSerializer(serializers.ModelSerializer):
             },
         }
 
+    def update(self, instance, validated_data):
+        """
+        Write only the fields that were sent. Two people editing different fields of one
+        customer at the same moment then both keep their change (the default writes every
+        column back, so the slower save would undo the other one).
+        """
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=[*validated_data, 'updated_at'])
+        instance.refresh_from_db()  # answer with what is saved now, the other person's change included
+        return instance
+
     def validate_name(self, value):
         value = value.strip()
         if not value:

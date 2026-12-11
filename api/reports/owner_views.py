@@ -1,10 +1,15 @@
 """
 The owner's reports: GET only, for the owner only (accounts.access.IsOwner).
 Every branch by default; ?branch=<branch id> narrows them to one.
+
+Each report is read from one snapshot of the database (see `snapshot`), so the figures
+in one answer always agree with each other, even while orders and payments come in.
 """
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
+from django.db import connection, transaction
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.views import APIView
@@ -18,6 +23,22 @@ from .views import _day
 
 MAX_RANGE_DAYS = 366
 MIN_YEAR, MAX_YEAR = 2000, 2100  # a typing slip like year 9999 gets a plain error, not a crash
+
+
+@contextmanager
+def snapshot():
+    """
+    Every query inside sees the database as it was at one moment, and cannot write
+    (PostgreSQL: a REPEATABLE READ, READ ONLY transaction). Readers never block the counter.
+    Inside a transaction that is already open (the test runner's) it adds nothing.
+    """
+    if connection.in_atomic_block:
+        yield
+        return
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')  # fixed text, no input
+        yield
 
 
 def _branch_id(request):
@@ -53,59 +74,68 @@ def _range(request, branch_id):
     return {**oq.totals(branch_id, first, last), 'daily': oq.daily_sales(branch_id, first, last)}
 
 
-class OwnerSummaryView(APIView):
+class OwnerReportView(APIView):
+    """One owner report: owner only, GET only, built by `report()` inside one snapshot."""
+
+    permission_classes = [IsOwner]
+    message = ''
+
+    def get(self, request):
+        with snapshot():
+            data = self.report(request, _branch_id(request))
+        return BaseResult.ok(data, self.message).to_response()
+
+
+class OwnerSummaryView(OwnerReportView):
     """
     GET /api/owner/summary/ — sales today, this week and this month so far, each with the
     period it is compared with, and the last 30 days day by day.
     ?from=YYYY-MM-DD&to=YYYY-MM-DD adds `range`: the same totals and days for those dates.
     """
 
-    permission_classes = [IsOwner]
+    message = 'Sales summary retrieved successfully.'
 
-    def get(self, request):
-        branch_id, today = _branch_id(request), timezone.localdate()
-        data = {
+    def report(self, request, branch_id):
+        today = timezone.localdate()
+        return {
             'date': today.isoformat(),
             **oq.summary(branch_id, today),
             'last_30_days': oq.daily_sales(branch_id, today - timedelta(days=29), today),
             'range': _range(request, branch_id),
         }
-        return BaseResult.ok(data, 'Sales summary retrieved successfully.').to_response()
 
 
-class OwnerReceivablesView(APIView):
+class OwnerReceivablesView(OwnerReportView):
     """
     GET /api/owner/receivables/ — money still owed: totals, company / individual, by age,
     orders collected without full payment, and who owes it (biggest first).
     ?page_number=&page_size= pages the customer list.
     """
 
-    permission_classes = [IsOwner]
+    message = 'Money owed retrieved successfully.'
 
-    def get(self, request):
-        data = oq.receivables(_branch_id(request), timezone.now())
+    def report(self, request, branch_id):
+        data = oq.receivables(branch_id, timezone.now())
         pager = Pagination()
         page = pager.paginate_queryset(data['by_customer'], request)  # None: no page asked for, send them all
         if page is not None:
             data['by_customer'] = pager.get_paginated_response(page).data
-        return BaseResult.ok(data, 'Money owed retrieved successfully.').to_response()
+        return data
 
 
-class OwnerCustomersView(APIView):
+class OwnerCustomersView(OwnerReportView):
     """GET /api/owner/customers/ — new customers this month, lapsed customers, this month's top customers."""
 
-    permission_classes = [IsOwner]
+    message = 'Customer report retrieved successfully.'
 
-    def get(self, request):
-        data = oq.customers(_branch_id(request), timezone.localdate(), timezone.now())
-        return BaseResult.ok(data, 'Customer report retrieved successfully.').to_response()
+    def report(self, request, branch_id):
+        return oq.customers(branch_id, timezone.localdate(), timezone.now())
 
 
-class OwnerShopNowView(APIView):
+class OwnerShopNowView(OwnerReportView):
     """GET /api/owner/shop-now/ — orders in production, ready to collect, and ready for over 7 days."""
 
-    permission_classes = [IsOwner]
+    message = 'Shop status retrieved successfully.'
 
-    def get(self, request):
-        data = oq.shop_now(_branch_id(request), timezone.now())
-        return BaseResult.ok(data, 'Shop status retrieved successfully.').to_response()
+    def report(self, request, branch_id):
+        return oq.shop_now(branch_id, timezone.now())
