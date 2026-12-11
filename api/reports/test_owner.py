@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -322,7 +322,8 @@ class SnapshotTests(TransactionTestCase):
     report is being built must not show up in half of it. Makes all the data it needs itself.
     """
 
-    def test_an_order_cancelled_mid_report_is_in_all_of_it_or_none(self):
+    def owner_and_order(self, **extra):
+        """The owner and one AED 100 order taken just now."""
         owner = User.objects.create_user(email='owner@shop.com', password=PASSWORD, full_name='Owner')
         UserRole.objects.create(user=owner, role=ensure_owner_role(Role, RolePermission, Permission))
         branch = Branch.objects.create(name='Dubai Marina', code='DXB1')
@@ -330,7 +331,41 @@ class SnapshotTests(TransactionTestCase):
             number='T-0001', branch=branch, created_by=owner, ready_by=timezone.now(),
             customer=Customer.objects.create(name='Ali', phone='+971500000001', branch=branch),
             price_list=PriceList.objects.create(name='Walk-in', is_default=True),
-            subtotal=Decimal('100.00'), total=Decimal('100.00'), vat_amount=Decimal('0'))
+            subtotal=Decimal('100.00'), total=Decimal('100.00'), vat_amount=Decimal('0'), **extra)
+        return owner, order
+
+    def test_an_order_saved_just_after_the_report_started_is_in_none_of_it(self):
+        owner, order = self.owner_and_order(status='cancelled')  # not counted yet
+        shop_time = timezone.localtime
+        today = shop_time().date().isoformat()
+
+        def an_order_lands_right_after(*args, **kwargs):
+            if args or kwargs:  # other callers converting a time: leave them alone
+                return shop_time(*args, **kwargs)
+            moment = shop_time()  # the report takes its "now"; a second later (by its time stamp) an order is saved
+            other = connections.create_connection('default')
+            try:
+                with other.cursor() as cursor:
+                    cursor.execute('UPDATE orders SET status = %s, created_at = %s WHERE id = %s',
+                                   ['received', moment + timedelta(seconds=1), order.id])
+            finally:
+                other.close()
+            return moment
+
+        client = APIClient()
+        client.force_authenticate(owner)
+        with mock.patch.object(timezone, 'localtime', side_effect=an_order_lands_right_after):
+            res = client.get(f'/api/owner/summary/?from={today}&to={today}')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(Order.objects.get().status, 'received')  # it really was saved during the report
+
+        d = body(res)  # the snapshot was taken before "now": the order is in no figure, the whole-day range included
+        self.assertEqual((d['today']['sales'], d['last_30_days'][-1]['sales']), ('0.00', '0.00'))
+        self.assertEqual((d['range']['sales'], d['range']['daily']), ('0.00', [
+            {'date': today, 'sales': '0.00', 'orders': 0}]))
+
+    def test_an_order_cancelled_mid_report_is_in_all_of_it_or_none(self):
+        owner, order = self.owner_and_order()
         read_daily_sales = owner_queries.daily_sales
 
         def someone_cancels_the_order_first(*args, **kwargs):

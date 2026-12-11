@@ -42,6 +42,9 @@ def snapshot():
         if not inside_test_transaction:
             with connection.cursor() as cursor:
                 cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')  # fixed text, no input
+                # PostgreSQL takes the snapshot at the first query, not at the line above. Take it
+                # here, so that "now" and everything else a report does comes after that moment.
+                cursor.execute('SELECT 1')
         yield
 
 
