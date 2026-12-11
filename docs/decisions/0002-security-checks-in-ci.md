@@ -14,7 +14,7 @@ A separate workflow, `.github/workflows/security.yml`, runs on every PR, on push
 | Check | Tool (pinned) | Scope | Mode |
 |---|---|---|---|
 | Python dependencies | pip-audit 2.10.1, `--strict` | `api/requirements.txt` | blocking |
-| Unsafe code patterns | bandit 1.9.4 | `api/`, high severity and high confidence only; tests and migrations excluded; repo `.bandit` config not loaded | blocking |
+| Unsafe code patterns | bandit 1.9.4 | `api/`, high severity and high confidence only; tests and migrations excluded; repo `.bandit` config not loaded and inline `# nosec` comments ignored | blocking |
 | Agent override files | `git ls-files` | any tracked `AGENTS.override.md`, any folder, any letter case | blocking |
 | Deployment settings | `manage.py check --deploy` | default settings, throwaway key, no database | report-only |
 | npm dependencies | `npm audit --audit-level=high` | `client/package-lock.json` | report-only |

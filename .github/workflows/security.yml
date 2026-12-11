@@ -59,8 +59,10 @@ jobs:
       - name: Static security scan (bandit, high severity and high confidence only)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # --ini /dev/null: do not load a .bandit file from the checkout, so a PR cannot change what is scanned.
+        # --ignore-nosec: an inline "# nosec" comment cannot hide a finding. A real false positive is
+        # handled by a reviewed change to this workflow.
         run: >-
-          bandit -r . --ini /dev/null --severity-level high --confidence-level high
+          bandit -r . --ini /dev/null --ignore-nosec --severity-level high --confidence-level high
           --exclude "*/migrations/*,*/tests.py,*/tests/*,*/test_*.py"
       - name: Django deployment check (report-only)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
