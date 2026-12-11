@@ -14,8 +14,13 @@ Runs on the Crown AI box (Ubuntu, Docker) behind a Cloudflare tunnel. Isolated D
 - `nginx.conf`: larger header buffers (the auth cookie of a role with many permissions is over nginx's default, login then
   fails with 502), hashed `/assets/` cached for a year, `index.html` never cached.
 - `rebuild.sh`: front-end build that keeps the older hashed asset files, so a tab opened before an update keeps working.
+- gunicorn 23.0.0 is installed in the venv on the box; it is not in `api/requirements.txt` (the test site installs the
+  same version in its image).
 - Secrets (DB password, DJANGO_SECRET_KEY) live only in an env file on the box (0600), never in Git.
 - Backup: `backup.sh` daily at 19:30 UTC (23:30 Dubai; the box clock is UTC), `pg_dump -Fc`, 30 days kept on the box.
+  The copy in this folder writes to a temporary file (0600 from the start), checks the archive and only then gives it its
+  final name, so a failed dump never looks like a backup. The box still runs the older one-line version (11 Dec 2026);
+  install this one at the next maintenance.
 
 ## What is live, and what is only in Git (checked 11 Dec 2026)
 
