@@ -70,7 +70,9 @@ class CustomerSerializer(serializers.ModelSerializer):
             for field, value in changes.items():
                 setattr(instance, field, value)
             instance.save(update_fields=[*changes, 'updated_at'])
-        instance.refresh_from_db()  # answer with what is saved now, the other person's change included
+            # answer with what is saved now, the other person's change included; read while the
+            # row is still locked, so it cannot be deleted in between
+            instance.refresh_from_db()
         return instance
 
     def validate_name(self, value):

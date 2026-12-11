@@ -86,7 +86,10 @@ function CustomerForm({
   const [saving, setSaving] = useState(false)
   // price lists and preference questions
   const options = useRecords(getCustomerOptions, null as CustomerOptions | null)
-  const [values, setValues] = useState<CustomerRequest>(() => (customer ? formValues(customer) : empty))
+  // What the form opened with, kept for as long as this dialog is open: an edit is compared with
+  // this, never with a `customer` prop that may have been refreshed since.
+  const [opened] = useState<CustomerRequest | null>(() => (customer ? formValues(customer) : null))
+  const [values, setValues] = useState<CustomerRequest>(opened ?? empty)
   const [errors, setErrors] = useState<Record<string, string>>({})
   // Free when adding a customer; on an edit only the owner or a supervisor may change the type.
   // Locked until the server has said yes (it decides again when saving). The note under the
@@ -111,12 +114,12 @@ function CustomerForm({
       const payload = { ...values, discount_percent: values.discount_percent.trim() || "0" }
       // An edit sends (PATCH) only the fields changed in this form: saving one field must not put
       // back an old discount, price list or type that someone else changed after it was opened.
-      const changes = customer ? changedFields(formValues(customer), payload) : payload
-      if (customer && !Object.keys(changes).length) {
+      const changes = opened ? changedFields(opened, payload) : payload
+      if (opened && !Object.keys(changes).length) {
         onDone() // nothing was changed: nothing to save
         return
       }
-      const saved = customer ? await updateCustomer(customer.id, changes) : await createCustomer(payload)
+      const saved = customer && opened ? await updateCustomer(customer.id, changes) : await createCustomer(payload)
       toast.success(customer ? "Customer updated" : "Customer added")
       onSaved?.(saved)
       onDone()
