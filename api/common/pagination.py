@@ -35,7 +35,8 @@ class Pagination(BasePagination):
         self.page_number = self._positive_int(params, self.page_number_param, 1)
         self.page_size = min(self._positive_int(params, self.page_size_param, self.default_page_size),
                              self.max_page_size)
-        self.total_count = queryset.count()
+        # a report may hand over rows it has already read (a list) instead of a queryset
+        self.total_count = len(queryset) if isinstance(queryset, list) else queryset.count()
         start = (self.page_number - 1) * self.page_size
         return list(queryset[start:start + self.page_size])
 

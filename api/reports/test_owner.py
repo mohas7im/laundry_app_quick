@@ -4,7 +4,9 @@ from decimal import Decimal
 from unittest import mock
 from zoneinfo import ZoneInfo
 
+from django.db import connection
 from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 
 from accounts.test_management import PASSWORD, Base, make_role
 from accounts.tests import body, error_fields
@@ -131,7 +133,12 @@ class OwnerReportTests(Base):
         self.assertEqual(bad('from=2026-11-10'), {'to'})                 # both are needed
         self.assertEqual(bad('to=2026-11-10'), {'from'})
         self.assertEqual(bad('from=10/11/2026&to=2026-11-10'), {'from'})
-        self.assertEqual(bad('from=2025-01-01&to=2026-12-01'), {'to'})   # more than a year
+        self.assertEqual(bad('from=2025-12-08&to=2026-12-09'), {'to'})   # 367 days: one too many
+        self.assertEqual(len(self.get('summary/?from=2025-12-09&to=2026-12-09')['range']['daily']), 366)
+        self.assertEqual(bad('from=9999-12-31&to=9999-12-31'), {'from'})  # a typing slip, not a crash
+        self.assertEqual(bad('from=2026-12-01&to=9999-12-31'), {'to'})
+        self.assertEqual(bad('from=0001-01-01&to=2026-12-01'), {'from'})
+        self.assertEqual(bad('branch='), {'branch'})                     # an empty branch is not "every branch"
         self.assertEqual(bad('branch=dubai'), {'branch'})
         self.assertEqual(bad(f'branch={uuid.uuid4()}'), {'branch'})
 
@@ -147,7 +154,13 @@ class OwnerReportTests(Base):
         self.order('80.00', at(12, 8), paid='80.00')                      # paid in full: nothing owed
         self.order('500.00', at(12, 8), status='cancelled')               # cancelled: nothing owed
 
-        d = self.get('receivables/')
+        # totals and the customer list come from ONE read of the orders, so a payment taken while
+        # the report is being built can never make them disagree
+        with CaptureQueriesContext(connection) as queries:
+            d = self.get('receivables/')
+        self.assertEqual(sum('FROM "orders"' in query['sql'] for query in queries), 1)
+        self.assertEqual(sum(Decimal(c['amount']) for c in d['by_customer']), Decimal(d['amount']))
+        self.assertEqual(sum(c['bills'] for c in d['by_customer']), d['bills'])
         self.assertEqual((d['amount'], d['bills'], d['customers']), ('369.00', 8, 2))
         self.assertEqual((d['company'], d['individual']), ({'amount': '239.00', 'bills': 4},
                                                            {'amount': '130.00', 'bills': 4}))
@@ -164,8 +177,13 @@ class OwnerReportTests(Base):
 
         dxb = self.get(f'receivables/?branch={self.dxb.id}')
         self.assertEqual((dxb['amount'], dxb['by_customer'][0]['amount']), ('344.00', '214.00'))
-        page = self.get('receivables/?page_size=1&page_number=2')['by_customer']
-        self.assertEqual(([c['name'] for c in page['items']], page['total_count']), (['Ali'], 2))
+        with CaptureQueriesContext(connection) as queries:
+            paged = self.get('receivables/?page_size=1&page_number=2')
+        self.assertEqual(sum('FROM "orders"' in query['sql'] for query in queries), 1)  # paging adds no read
+        page = paged['by_customer']
+        self.assertEqual(([c['name'] for c in page['items']], page['total_count'], page['total_pages']),
+                         (['Ali'], 2, 2))
+        self.assertEqual(paged['amount'], '369.00')                       # the totals are for everyone, not the page
 
     def test_nothing_owed(self):
         self.order('80.00', at(12, 8), paid='80.00')

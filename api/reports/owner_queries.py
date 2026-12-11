@@ -91,55 +91,48 @@ def daily_sales(branch_id, first: date, last: date) -> list:
              'orders': by_day[day]['orders'] if day in by_day else 0} for day in days]
 
 
-OWED = F('total') - F('paid_amount')
-COLLECTED = Q(status=Order.Status.COLLECTED)
-
-
-def _unpaid(branch_id):
-    return _orders(branch_id).filter(total__gt=F('paid_amount'))
-
-
 def receivables(branch_id, now: datetime) -> dict:
-    """Money owed: in all, company / individual, by the bill's age, and on orders already taken away."""
+    """
+    Money owed: in all, company / individual, by the bill's age, on orders already taken
+    away, and per customer (the biggest debt first).
+
+    One query, one row per customer who owes; every total is added up from those rows.
+    So the totals and the customer list are the same moment and always agree, even when
+    a payment is taken while the report is being read.
+    """
+    owed = F('total') - F('paid_amount')
     week_old, month_old = now - timedelta(days=8), now - timedelta(days=31)
     ages = {  # label: (name in the query, which bills)
         '0-7': ('week', Q(created_at__gt=week_old)),
         '8-30': ('month', Q(created_at__lte=week_old, created_at__gt=month_old)),
         'over_30': ('older', Q(created_at__lte=month_old)),
     }
-    company = Q(customer__customer_type=Customer.Type.COMPANY)
-    sums = {'total': None, 'company': company, 'individual': ~company, 'collected': COLLECTED, **dict(ages.values())}
-    agg = _unpaid(branch_id).aggregate(
-        customers=Count('customer_id', distinct=True),
-        **{f'owed_{key}': Sum(OWED, filter=cond) for key, cond in sums.items()},
-        **{f'bills_{key}': Count('id', filter=cond) for key, cond in sums.items()},
-    )
+    sums = {'all': None, 'collected': Q(status=Order.Status.COLLECTED), **dict(ages.values())}
+    rows = list(
+        _orders(branch_id).filter(total__gt=F('paid_amount'))
+        .values('customer_id', 'customer__name', 'customer__customer_type')
+        .annotate(oldest=Min('created_at'),
+                  **{f'owed_{key}': Sum(owed, filter=cond) for key, cond in sums.items()},
+                  **{f'bills_{key}': Count('id', filter=cond) for key, cond in sums.items()})
+        .order_by('-owed_all', 'customer__name', 'customer_id'))
+    companies = [row for row in rows if row['customer__customer_type'] == Customer.Type.COMPANY]
+    individuals = [row for row in rows if row['customer__customer_type'] != Customer.Type.COMPANY]
 
-    def part(key):
-        return {'amount': money(agg[f'owed_{key}']), 'bills': agg[f'bills_{key}']}
+    def part(key, of=rows):
+        return {'amount': money(sum((row[f'owed_{key}'] or ZERO for row in of), ZERO)),
+                'bills': sum(row[f'bills_{key}'] for row in of)}
 
     return {
-        **part('total'),
-        'customers': agg['customers'],
-        'company': part('company'),
-        'individual': part('individual'),
+        **part('all'),
+        'customers': len(rows),
+        'company': part('all', companies),
+        'individual': part('all', individuals),
         'collected_unpaid': part('collected'),  # taken away without paying in full
         'aging': [{'days': label, **part(key)} for label, (key, _) in ages.items()],
+        'by_customer': [{**_who(row), 'amount': money(row['owed_all']), 'bills': row['bills_all'],
+                         'collected_unpaid_bills': row['bills_collected'],
+                         'oldest_bill_days': (now - row['oldest']).days} for row in rows],
     }
-
-
-def debtors(branch_id):
-    """One row per customer who owes money, the biggest debt first (a queryset: the view pages it)."""
-    return (_unpaid(branch_id).values('customer_id', 'customer__name', 'customer__customer_type')
-            .annotate(owed=Sum(OWED), bills=Count('id'), oldest=Min('created_at'),
-                      collected_unpaid=Count('id', filter=COLLECTED))
-            .order_by('-owed', 'customer__name', 'customer_id'))
-
-
-def debtor_rows(rows, now: datetime) -> list:
-    return [{**_who(row), 'amount': money(row['owed']), 'bills': row['bills'],
-             'collected_unpaid_bills': row['collected_unpaid'], 'oldest_bill_days': (now - row['oldest']).days}
-            for row in rows]
 
 
 def customers(branch_id, today: date, now: datetime) -> dict:

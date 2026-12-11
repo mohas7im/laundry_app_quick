@@ -17,13 +17,14 @@ from . import owner_queries as oq
 from .views import _day
 
 MAX_RANGE_DAYS = 366
+MIN_YEAR, MAX_YEAR = 2000, 2100  # a typing slip like year 9999 gets a plain error, not a crash
 
 
 def _branch_id(request):
-    """The ?branch= to report on; None = every branch."""
-    raw = request.query_params.get('branch')
-    if not raw:
+    """The ?branch= to report on. None = every branch: only when the parameter is not sent at all."""
+    if 'branch' not in request.query_params:
         return None
+    raw = request.query_params['branch']
     try:
         branch = Branch.objects.filter(pk=uuid.UUID(raw)).first()
     except ValueError:
@@ -42,10 +43,13 @@ def _range(request, branch_id):
         if not params.get(name):
             raise serializers.ValidationError({name: 'Give both a start date and an end date.'})
     first, last = _day(request, 'from'), _day(request, 'to')
+    for name, day in (('from', first), ('to', last)):
+        if not MIN_YEAR <= day.year <= MAX_YEAR:
+            raise serializers.ValidationError({name: f'Use a date between {MIN_YEAR} and {MAX_YEAR}.'})
     if last < first:
         raise serializers.ValidationError({'to': 'The end date is before the start date.'})
-    if (last - first).days > MAX_RANGE_DAYS:
-        raise serializers.ValidationError({'to': 'Report at most one year at a time.'})
+    if (last - first).days + 1 > MAX_RANGE_DAYS:  # both days are in the report
+        raise serializers.ValidationError({'to': 'Report at most one year (366 days) at a time.'})
     return {**oq.totals(branch_id, first, last), 'daily': oq.daily_sales(branch_id, first, last)}
 
 
@@ -79,14 +83,11 @@ class OwnerReceivablesView(APIView):
     permission_classes = [IsOwner]
 
     def get(self, request):
-        branch_id, now = _branch_id(request), timezone.now()
-        rows, pager = oq.debtors(branch_id), Pagination()
-        page = pager.paginate_queryset(rows, request)
-        items = oq.debtor_rows(rows if page is None else page, now)
-        data = {
-            **oq.receivables(branch_id, now),
-            'by_customer': items if page is None else pager.get_paginated_response(items).data,
-        }
+        data = oq.receivables(_branch_id(request), timezone.now())
+        pager = Pagination()
+        page = pager.paginate_queryset(data['by_customer'], request)  # None: no page asked for, send them all
+        if page is not None:
+            data['by_customer'] = pager.get_paginated_response(page).data
         return BaseResult.ok(data, 'Money owed retrieved successfully.').to_response()
 
 
