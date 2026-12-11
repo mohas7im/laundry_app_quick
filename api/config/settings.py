@@ -212,6 +212,17 @@ AUTH_COOKIE = {
     'DOMAIN': None,
 }
 
+# Owner sign-in with Google (accounts/google.py). Off until all three are set.
+# REDIRECT_URI is this site's own address + /api/auth/google/callback/ (docs/runbooks/google-signin.md).
+GOOGLE_OAUTH = {
+    'CLIENT_ID': os.getenv('GOOGLE_OAUTH_CLIENT_ID', ''),
+    'CLIENT_SECRET': os.getenv('GOOGLE_OAUTH_CLIENT_SECRET', ''),
+    'REDIRECT_URI': os.getenv('GOOGLE_OAUTH_REDIRECT_URI', ''),
+}
+# Google accounts that may sign in as owner, comma-separated. Read once, on first use;
+# after that the list is kept in the database (accounts/owner_access.py).
+OWNER_GOOGLE_EMAILS = [e.strip().lower() for e in os.getenv('OWNER_GOOGLE_EMAILS', '').split(',') if e.strip()]
+
 
 # CORS / CSRF for the React client (Vite dev server)
 CLIENT_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']

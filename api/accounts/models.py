@@ -51,3 +51,50 @@ class User(AbstractBaseUser):
 
     def __str__(self):
         return f'{self.full_name} <{self.email}>'
+
+
+class OwnerGoogleEmail(models.Model):
+    """
+    A Google account that may sign in as owner (table `owner_google_emails`).
+    The rules are in accounts/owner_access.py. Emails are stored in lower case.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(max_length=254, unique=True)
+    # empty = put there by the server settings (OWNER_GOOGLE_EMAILS), not by a person
+    added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'owner_google_emails'
+        ordering = ['email']
+        verbose_name = 'owner sign-in email'
+        verbose_name_plural = 'owner sign-in emails'
+        constraints = [
+            models.UniqueConstraint(Lower('email'), name='owner_google_emails_email_lower_uq'),
+        ]
+
+    def __str__(self):
+        return self.email
+
+
+class AuditLog(models.Model):
+    """
+    Who did what, and when, for account and access actions (table `audit_log`).
+    Rows are only added (accounts/audit.py), never changed. Never holds a password.
+    """
+
+    actor = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    # kept as text too, so the row still says who it was after the account is deleted; '' = the system
+    actor_email = models.CharField(max_length=254, blank=True)
+    action = models.CharField(max_length=50)
+    target = models.CharField(max_length=254, blank=True)  # who or what it was done to, e.g. an email
+    detail = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'audit_log'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.created_at:%Y-%m-%d %H:%M} {self.actor_email or "system"}: {self.action} {self.target}'

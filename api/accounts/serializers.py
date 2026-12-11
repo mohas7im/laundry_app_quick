@@ -7,7 +7,7 @@ from rest_framework import serializers
 from branches.models import Branch, UserBranchAssignment
 from roles.models import OWNER_ROLE, Role, UserRole
 from .access import get_access
-from .models import User
+from .models import OwnerGoogleEmail, User
 from .pins import PIN_RE, hash_pin, user_with_pin
 
 
@@ -111,6 +111,28 @@ def other_active_owner_exists(user):
     return UserRole.objects.filter(
         branch__isnull=True, role__name=OWNER_ROLE, user__is_active=True,
     ).exclude(user=user).exists()
+
+
+class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
+    """Owner access page: one Google account that may sign in as owner."""
+    email = serializers.EmailField(max_length=254)
+    added_by_name = serializers.CharField(source='added_by.full_name', read_only=True, default=None)
+    is_you = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OwnerGoogleEmail
+        fields = ['id', 'email', 'added_by_name', 'created_at', 'is_you']
+        read_only_fields = ['id', 'added_by_name', 'created_at', 'is_you']
+
+    def get_is_you(self, entry):
+        request = self.context.get('request')
+        return bool(request) and entry.email == request.user.email.lower()
+
+    def validate_email(self, value):
+        value = value.strip().lower()
+        if OwnerGoogleEmail.objects.filter(email=value).exists():
+            raise serializers.ValidationError('This email is already on the list.', code='unique')
+        return value
 
 
 class UserRoleSerializer(serializers.ModelSerializer):
