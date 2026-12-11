@@ -11,6 +11,11 @@ export interface OwnerEmail {
   created_at: string
   /** The account you are signed in with: it can't be removed by you. */
   is_you: boolean
+  /**
+   * The user with this email is switched off, so Google sign-in is refused for now.
+   * Being on the list never switches an account on: an owner does that on the Users page.
+   */
+  account_off: boolean
 }
 
 export const ownerApi = baseApi.injectEndpoints({

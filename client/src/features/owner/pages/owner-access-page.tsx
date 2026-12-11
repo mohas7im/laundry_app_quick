@@ -34,6 +34,7 @@ export function OwnerAccessPage() {
           <span className="flex flex-wrap items-center gap-2 font-medium">
             {row.original.email}
             {row.original.is_you && <Badge variant="secondary">You</Badge>}
+            {row.original.account_off && <Badge variant="outline">Account switched off</Badge>}
           </span>
         ),
       },
@@ -100,7 +101,7 @@ export function OwnerAccessPage() {
         open={!!removingEntry}
         onOpenChange={(open) => !open && setRemovingEntry(null)}
         title={`Remove ${removingEntry?.email}?`}
-        description="This person is signed out at once and can no longer sign in with Google as owner."
+        description="This person is signed out and can no longer sign in with Google as owner. If Google was their only way in, their account is switched off; adding the email again later does not switch it back on (do that in Users)."
         confirmLabel="Remove"
         destructive
         pending={removing}
@@ -124,9 +125,13 @@ function AddEmailForm() {
     }
     setFieldError(null)
     try {
-      await add(email.trim()).unwrap()
+      const added = await add(email.trim()).unwrap()
       setEmail("")
-      toast.success("Added to the owner list")
+      if (added.account_off) {
+        toast.warning("Added, but this person's account is switched off. Switch it on in Users before they sign in.")
+      } else {
+        toast.success("Added to the owner list")
+      }
     } catch (err) {
       const message = getApiFieldErrors(err).email
       if (message) setFieldError(message)
