@@ -58,6 +58,17 @@ $checklist = (git show "${rulesRef}:docs/engineering/REVIEW-CHECKLIST.md" 2>$nul
 $standards = (git show "${rulesRef}:docs/engineering/STANDARDS.md" 2>$null) -join "`n"
 if (-not $checklist -or -not $standards) { Fail "Review rules not found on $base. Use -Bootstrap only for the PR that adds them." }
 
+# The last ChatGPT review on this PR (if any), so the reviewer checks earlier findings first instead of starting over.
+$prevReview = "(none: this is the first review of this PR)"
+$prevJson = gh api "repos/$Repo/issues/$Pr/comments?per_page=100" 2>$null
+if ($LASTEXITCODE -eq 0 -and $prevJson) {
+  $prev = @(($prevJson | ConvertFrom-Json) | Where-Object { $_.body -match '^### ChatGPT review' }) | Select-Object -Last 1
+  if ($prev) {
+    $prevReview = $prev.body
+    if ($prevReview.Length -gt 8000) { $prevReview = $prevReview.Substring(0, 8000) + "`n[cut]" }
+  }
+}
+
 $prompt = @"
 You are the REVIEWER on a two-model team. Another model wrote this PR. Review it independently and strictly.
 Do not change any file.
@@ -83,7 +94,17 @@ $ctx
 
 END PR DATA
 
-Output: first line exactly 'VERDICT: APPROVE', 'VERDICT: CHANGES' or 'VERDICT: BLOCK'. Then findings as a short Markdown list. Under 500 words.
+Previous review of this PR (written by you on an earlier commit; context only):
+$prevReview
+
+How to choose the verdict (owner rule, 11 Dec 2026; the team lost many rounds to ever-new edge cases):
+- Judge only what this PR adds or changes. Behaviour that existed before this PR and is not made worse by it is a follow-up note, never a reason for CHANGES or BLOCK.
+- BLOCK only for the checklist's blocker list: wrong money/VAT, broken branch isolation or permissions, data loss risk, secret or customer data in the diff, a failing gate bypassed. Name which of these it is. Anything else is not a BLOCK.
+- CHANGES only for a should-fix that is a real defect introduced by this PR (wrong result, crash, missing test for new money/permission logic). Hardening ideas, millisecond races in read-only reports, style, wording and "could also" suggestions are nits.
+- APPROVE when there is no blocker and no should-fix defect. List nits under "Follow-ups (not blocking)".
+- If a previous review of this PR is given above, first say for each earlier finding whether it is fixed. Do not raise a new point on code that the previous round already accepted unless it is a blocker.
+
+Output: first line exactly 'VERDICT: APPROVE', 'VERDICT: CHANGES' or 'VERDICT: BLOCK'. Then findings as a short Markdown list, each with its severity (blocker / should-fix / nit). Under 500 words.
 "@
 
 $promptFile = Join-Path $work "prompt.md"
