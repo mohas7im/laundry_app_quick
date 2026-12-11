@@ -14,6 +14,7 @@ OWNER_GOOGLE_ENROLLED = 'owner_google.enrolled'  # the entry is now tied to one 
 OWNER_ACCOUNT_CREATED = 'owner_google.account_created'
 OWNER_SIGNED_IN = 'owner_google.signed_in'
 OWNER_SIGN_IN_REFUSED = 'owner_google.refused'
+USER_PASSWORD_SET = 'user.password_set'          # by someone else (the owner, or the Users form); never the password
 
 
 def record(actor: User | None, action: str, target: str = '', detail: str = '') -> AuditLog:

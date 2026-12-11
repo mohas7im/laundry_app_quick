@@ -38,7 +38,20 @@ export const ownerApi = baseApi.injectEndpoints({
       query: (id) => ({ url: ENDPOINTS.owner.googleEmails.byId(id), method: "DELETE" }),
       invalidatesTags: ["OwnerEmail", "User"],
     }),
+    /** Sets a user's password. Nothing comes back, and nothing is cached: the password is sent once. */
+    setUserPassword: build.mutation<void, { id: string; newPassword: string }>({
+      query: ({ id, newPassword }) => ({
+        url: ENDPOINTS.owner.setPassword(id),
+        method: "POST",
+        data: { new_password: newPassword },
+      }),
+    }),
   }),
 })
 
-export const { useGetOwnerEmailsQuery, useAddOwnerEmailMutation, useRemoveOwnerEmailMutation } = ownerApi
+export const {
+  useGetOwnerEmailsQuery,
+  useAddOwnerEmailMutation,
+  useRemoveOwnerEmailMutation,
+  useSetUserPasswordMutation,
+} = ownerApi

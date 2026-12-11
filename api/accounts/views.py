@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.models import update_last_login
 from django.middleware.csrf import get_token
+from django.shortcuts import get_object_or_404
 from rest_framework import exceptions, permissions, viewsets
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
@@ -10,13 +11,16 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from common.drf import ResultViewSetMixin
 from common.results import BaseResult, ErrorCode
-from .access import get_access, menu_permission
+from . import audit
+from .access import IsOwner, get_access, menu_permission
 from .cookies import clear_auth_cookies, set_auth_cookies
 from .models import User
+from .passwords import GOOGLE_ONLY_MESSAGE, is_google_only_owner, set_password_by_owner
 from .serializers import (
     ChangePasswordSerializer,
     LoginSerializer,
     MeSerializer,
+    OwnerSetPasswordSerializer,
     StaffUserSerializer,
     SwitchBranchSerializer,
     is_owner_user,
@@ -191,6 +195,9 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
         # Deactivated or password reset → end their sessions.
         if (was_active and not user.is_active) or serializer.validated_data.get('password'):
             revoke_all_sessions(user)
+        if serializer.validated_data.get('password'):
+            audit.record(self.request.user, audit.USER_PASSWORD_SET, target=user.email,
+                         detail='Set on the Users form. Sessions ended.')
 
     def perform_destroy(self, instance):
         if instance.pk == self.request.user.pk:
@@ -201,3 +208,27 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
                 {'detail': 'This is the only active owner. Add another owner first.'}, code='not_allowed')
         revoke_all_sessions(instance)
         instance.delete()
+
+
+class OwnerSetPasswordView(APIView):
+    """
+    POST /api/owner/users/<id>/set-password/ {"new_password": "..."}: the owner sets or resets
+    any user's password (rules: accounts/passwords.py). The answer never contains the password.
+    Users are not branch data (one list for the whole business), so there is nothing to scope.
+    """
+    permission_classes = [IsOwner]
+
+    def post(self, request, user_id):
+        target = get_object_or_404(User, pk=user_id)
+        if is_google_only_owner(target):
+            return BaseResult.failure(ErrorCode.OPERATION_NOT_ALLOWED, GOOGLE_ONLY_MESSAGE).to_response()
+        serializer = OwnerSetPasswordSerializer(data=request.data, context={'target': target})
+        serializer.is_valid(raise_exception=True)
+        set_password_by_owner(request.user, target, serializer.validated_data['new_password'])
+
+        response = BaseResult.ok(message=f'Password set. {target.full_name} must log in again.').to_response()
+        if target.pk == request.user.pk:
+            # the owner's own password: other devices are logged out, this one gets a fresh pair
+            refresh, access_token, _, _ = build_tokens(target, _token_branch_id(request))
+            response = set_auth_cookies(response, access_token, refresh)
+        return response

@@ -114,6 +114,18 @@ def other_active_owner_exists(user):
     ).exclude(user=user).exists()
 
 
+class OwnerSetPasswordSerializer(serializers.Serializer):
+    """Users & passwords page: a new password for the user in context['target']. Write-only."""
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+
+    def validate_new_password(self, value):
+        try:
+            validate_password(value, self.context['target'])
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(list(e.messages))
+        return value
+
+
 class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
     """Owner access page: one Google account that may sign in as owner."""
     email = serializers.EmailField(max_length=254)
@@ -172,16 +184,21 @@ class StaffUserSerializer(serializers.ModelSerializer):
     # approval PIN: 4–6 digits sets it, null removes it, "" or absent leaves it as it is
     pin = serializers.CharField(write_only=True, required=False, allow_null=True, allow_blank=True)
     has_pin = serializers.SerializerMethodField()
+    # False = no password login at all (an owner account that signs in with Google only)
+    has_password = serializers.SerializerMethodField()
     is_owner = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'full_name', 'phone', 'is_active', 'password', 'pin', 'has_pin', 'is_owner',
-                  'roles', 'date_joined', 'last_login']
-        read_only_fields = ['id', 'has_pin', 'is_owner', 'date_joined', 'last_login']
+        fields = ['id', 'email', 'full_name', 'phone', 'is_active', 'password', 'pin', 'has_pin', 'has_password',
+                  'is_owner', 'roles', 'date_joined', 'last_login']
+        read_only_fields = ['id', 'has_pin', 'has_password', 'is_owner', 'date_joined', 'last_login']
 
     def get_has_pin(self, user):
         return bool(user.pin_hash)
+
+    def get_has_password(self, user):
+        return user.has_usable_password()
 
     def validate_pin(self, value):
         if value is None or value == '':
@@ -224,6 +241,10 @@ class StaffUserSerializer(serializers.ModelSerializer):
         password = attrs.get('password')
         if self.instance is None and not password:
             raise serializers.ValidationError({'password': 'Password is required.'})
+        if password and self.instance is not None and not self.instance.has_usable_password() \
+                and is_owner_user(self.instance):
+            # an owner who signs in with Google only: a password would open a second way in
+            raise serializers.ValidationError({'password': 'This owner signs in with Google and has no password.'})
         if password:
             probe = self.instance or User(email=attrs.get('email', ''), full_name=attrs.get('full_name', ''))
             try:

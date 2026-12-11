@@ -20,6 +20,8 @@ export interface StaffUser {
   is_active: boolean
   /** Has an approval PIN (managers type it to approve big discounts and changes to paid orders). */
   has_pin: boolean
+  /** false = no password login at all (an owner who signs in with Google only). */
+  has_password: boolean
   is_owner: boolean
   roles: UserRoleRow[]
   date_joined: string
