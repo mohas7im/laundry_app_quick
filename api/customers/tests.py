@@ -1,12 +1,14 @@
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest import mock
 
 from django.db import connection
 from rest_framework.exceptions import PermissionDenied
 
 from accounts.test_management import PASSWORD, Base, make_role
 from accounts.tests import body, error_fields
+from roles.models import UserRole
 from .models import Customer
 from .serializers import CustomerSerializer
 
@@ -141,6 +143,41 @@ class CustomerApiTests(Base):
         res = self.client.patch(url, {'customer_type': 'company'}, format='json')
         self.assertEqual((res.status_code, body(res)['customer_type']), (200, 'company'))
 
+    def test_a_demoted_supervisor_loses_it_at_once_even_with_a_valid_token(self):
+        supervisor = make_role('Supervisor', ALL)
+        self.make_user('supervisor@shop.com', roles=[(supervisor, self.dxb)])
+        hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb, customer_type='company')
+        url = f'/api/customers/{hotel.id}/'
+        self.login('supervisor@shop.com', self.dxb)
+        self.assertTrue(body(self.client.get('/api/customers/options/'))['can_change_type'])
+
+        # made a cashier; no new login, so the access token still says "Supervisor"
+        UserRole.objects.filter(user__email='supervisor@shop.com').update(role=self.counter)
+        self.assertFalse(body(self.client.get('/api/customers/options/'))['can_change_type'])
+        res = self.client.patch(url, {'customer_type': 'individual'}, format='json')
+        self.assertEqual((res.status_code, res.data['errors'][0]['error_code']), (403, 'PERMISSION_DENIED'))
+        self.assertEqual(Customer.objects.get(pk=hotel.pk).customer_type, 'company')
+        self.assertEqual(self.client.patch(url, {'notes': 'Still a cashier'}, format='json').status_code, 200)
+
+        # the same for an owner who is no longer the owner
+        self.login('owner@shop.com', self.dxb)
+        UserRole.objects.filter(user=self.owner).update(role=self.counter)
+        res = self.client.patch(url, {'customer_type': 'individual'}, format='json')
+        self.assertEqual(res.status_code, 403)
+
+    def test_customer_deleted_while_it_is_being_edited_is_a_404(self):
+        self.login(self.staff([(self.counter, self.dxb)]), self.dxb)
+        hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb)
+        check_the_input = CustomerSerializer.is_valid
+
+        def deleted_meanwhile(serializer, **kwargs):  # after the request has read the customer, before it saves
+            Customer.objects.filter(pk=hotel.pk).delete()
+            return check_the_input(serializer, **kwargs)
+
+        with mock.patch.object(CustomerSerializer, 'is_valid', autospec=True, side_effect=deleted_meanwhile):
+            res = self.client.patch(f'/api/customers/{hotel.id}/', {'notes': 'Too late'}, format='json')
+        self.assertEqual((res.status_code, res.data['errors'][0]['error_code']), (404, 'NOT_FOUND'))
+
     def test_edits_of_different_fields_do_not_undo_each_other(self):
         hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb)
         stale = Customer.objects.get(pk=hotel.pk)                         # an edit of the notes reads the customer…
@@ -155,8 +192,13 @@ class CustomerApiTests(Base):
 
     def test_an_out_of_date_copy_cannot_write_an_old_type_back(self):
         hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb, customer_type='company')
-        cashier = SimpleNamespace(auth={'is_owner': False, 'roles': ['Cashier']})
-        supervisor = SimpleNamespace(auth={'is_owner': False, 'roles': ['supervisor']})  # any letter case
+
+        def request_of(user):  # what the rule looks at: who it is (roles come from the database) and their branch
+            return SimpleNamespace(user=user, auth={'active_branch_id': str(self.dxb.id)})
+
+        cashier = request_of(self.make_user('cashier@shop.com', roles=[(self.counter, self.dxb)]))
+        supervisor = request_of(self.make_user('supervisor@shop.com',
+                                               roles=[(make_role('SUPERVISOR', ALL), self.dxb)]))  # any letter case
 
         stale = Customer.objects.get(pk=hotel.pk)                         # a cashier's edit reads "company"…
         Customer.objects.filter(pk=hotel.pk).update(customer_type='individual')  # …a supervisor changes it meanwhile

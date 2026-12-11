@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/errors"
 import { useRecords } from "@/lib/use-records"
+import { changedFields } from "../lib/changed-fields"
 import { createCustomer, getCustomerOptions, updateCustomer } from "../services/customer.service"
 import type { Customer, CustomerOptions, CustomerRequest, CustomerType } from "../types"
 
@@ -36,6 +37,15 @@ const empty: CustomerRequest = {
   preferences: {},
   price_list: null,
   discount_percent: "0",
+}
+
+/** A saved customer as the form holds it (also what an edit is compared with when saving). */
+function formValues(customer: Customer): CustomerRequest {
+  const { name, customer_type, phone, email, address, notes, preferences, price_list, discount_percent } = customer
+  return {
+    name, customer_type, phone, email, address, notes, preferences, price_list,
+    discount_percent: String(Number(discount_percent)),
+  }
 }
 
 type Props = {
@@ -76,14 +86,7 @@ function CustomerForm({
   const [saving, setSaving] = useState(false)
   // price lists and preference questions
   const options = useRecords(getCustomerOptions, null as CustomerOptions | null)
-  const [values, setValues] = useState<CustomerRequest>(() => {
-    if (!customer) return empty
-    const { name, customer_type, phone, email, address, notes, preferences, price_list, discount_percent } = customer
-    return {
-      name, customer_type, phone, email, address, notes, preferences, price_list,
-      discount_percent: String(Number(discount_percent)),
-    }
-  })
+  const [values, setValues] = useState<CustomerRequest>(() => (customer ? formValues(customer) : empty))
   const [errors, setErrors] = useState<Record<string, string>>({})
   // Free when adding a customer; on an edit only the owner or a supervisor may change the type.
   // Locked until the server has said yes (it decides again when saving). The note under the
@@ -106,12 +109,14 @@ function CustomerForm({
     setErrors({})
     try {
       const payload = { ...values, discount_percent: values.discount_percent.trim() || "0" }
-      // An edit sends the type only when it was changed here: saving another field must not
-      // put back a type that someone else changed after this form was opened.
-      const { customer_type, ...otherFields } = payload
-      const saved = !customer
-        ? await createCustomer(payload)
-        : await updateCustomer(customer.id, customer_type === customer.customer_type ? otherFields : payload)
+      // An edit sends (PATCH) only the fields changed in this form: saving one field must not put
+      // back an old discount, price list or type that someone else changed after it was opened.
+      const changes = customer ? changedFields(formValues(customer), payload) : payload
+      if (customer && !Object.keys(changes).length) {
+        onDone() // nothing was changed: nothing to save
+        return
+      }
+      const saved = customer ? await updateCustomer(customer.id, changes) : await createCustomer(payload)
       toast.success(customer ? "Customer updated" : "Customer added")
       onSaved?.(saved)
       onDone()

@@ -59,7 +59,10 @@ class CustomerSerializer(serializers.ModelSerializer):
             # Customer type: free when adding; changing it later is for the owner or a supervisor
             # (rules.py). Compared with the row as it is NOW, locked until this save is done: a
             # copy read a moment ago may be out of date, and an old type must never be written back.
-            saved_type = Customer.objects.select_for_update().values_list('customer_type', flat=True).get(pk=instance.pk)
+            saved_type = (Customer.objects.select_for_update().filter(pk=instance.pk)
+                          .values_list('customer_type', flat=True).first())
+            if saved_type is None:  # deleted by someone else since this request read it
+                raise exceptions.NotFound('This customer no longer exists.')
             if changes.get('customer_type', saved_type) == saved_type:
                 changes.pop('customer_type', None)  # not a change: leave the column alone
             elif not can_change_type(self.context.get('request')):
