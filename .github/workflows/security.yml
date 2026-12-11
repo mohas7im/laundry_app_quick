@@ -1,0 +1,85 @@
+name: Security checks
+
+# Deterministic security checks. Separate from ci.yml so the existing gate is unchanged.
+# Steps marked "report-only" show their findings in the job summary but do not fail the job yet;
+# the owner decides when each one becomes blocking.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC: new advisories appear without code changes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-security:
+    name: Backend security (pip-audit, bandit, deploy check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - run: pip install -r requirements.txt pip-audit==2.10.1 bandit==1.9.4
+      - name: Known vulnerabilities in Python dependencies (pip-audit)
+        run: pip-audit -r requirements.txt
+      - name: Static security scan (bandit, high severity and high confidence only)
+        run: >-
+          bandit -r . --severity-level high --confidence-level high
+          --exclude "*/migrations/*,*/tests.py,*/tests/*,*/test_*.py"
+      - name: Django deployment check (report-only)
+        # Runs with the repo's default settings and a throwaway key. No database and no real secret is used.
+        # Warnings here describe settings the live site must override; they are listed, not enforced.
+        continue-on-error: true
+        env:
+          DJANGO_SECRET_KEY: ci-only-not-a-real-secret-key-0123456789-abcdefghijklmnopqrstuvwxyz
+          DJANGO_DEBUG: "False"
+        run: |
+          set -o pipefail
+          {
+            echo "### Django deployment check (report-only)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          python manage.py check --deploy --fail-level WARNING 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  frontend-security:
+    name: Frontend security (npm audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Known vulnerabilities in npm dependencies (report-only)
+        # Reads package-lock.json only; nothing is installed.
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          {
+            echo "### npm audit, high and above (report-only)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          npm audit --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
