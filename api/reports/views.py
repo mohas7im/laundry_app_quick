@@ -29,7 +29,8 @@ class DashboardView(APIView):
     GET /api/dashboard/?range=7d|30d|month — the active branch today: sales and money vs
     yesterday, the workshop by stage, on-time %, money owed, orders that need attention,
     sales per day over the range (default 7 days) and the top items of the last 30 days
-    (dashboard.view).
+    (dashboard.view). The attention lists name customers and orders, so their rows are only
+    filled for someone who may also see orders and customers; others get the counts alone.
     """
 
     permission_classes = [branch_permission('dashboard.view')]
@@ -47,6 +48,7 @@ class DashboardView(APIView):
         first_day = (today.replace(day=1) if series_range == 'month'
                      else today - timedelta(days=29 if series_range == '30d' else 6))
 
+        sees_orders = branch_permission('orders.view', 'customers.view')().has_permission(request, self)
         data = {
             'branch_name': branch.name,
             'date': today.isoformat(),
@@ -57,7 +59,7 @@ class DashboardView(APIView):
             'operations': q.operations(branch.id, now),
             'on_time_30_days': q.on_time(branch.id, month_start, today_end),
             'receivables': q.receivables(branch.id, now),
-            'attention': q.attention(branch.id, now),
+            'attention': q.attention(branch.id, now, limit=5 if sees_orders else 0),
             'series_range': series_range,
             'series': q.daily_series(branch.id, first_day, today),
             'top_items_30_days': q.top_items(branch.id, month_start, today_end),

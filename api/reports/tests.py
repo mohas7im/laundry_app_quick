@@ -102,9 +102,15 @@ class ReportsTests(OrderFixture):
         self.assertEqual(error_fields(self.client.get('/api/reports/orders.csv?from=2026-02-01&to=2026-01-01')), {'to'})
 
     def test_permissions(self):
+        self.order()
         clerk = make_role('Clerk', ['orders.view', 'reports.view'])
         self.make_user('clerk@shop.com', roles=[(clerk, self.dxb)])
         self.client.post('/api/auth/login/', {'email': 'clerk@shop.com', 'password': PASSWORD}, format='json')
         self.assertEqual(self.client.get('/api/dashboard/').status_code, 403)
         self.assertEqual(self.client.get('/api/reports/daily/').status_code, 200)
         self.assertEqual(self.client.get('/api/reports/orders.csv').status_code, 403)  # export needs reports.print
+        # the dashboard alone shows how many orders need attention, not which orders or whose
+        self.make_user('watcher@shop.com', roles=[(make_role('Watcher', ['dashboard.view']), self.dxb)])
+        self.client.post('/api/auth/login/', {'email': 'watcher@shop.com', 'password': PASSWORD}, format='json')
+        unpaid = body(self.client.get('/api/dashboard/'))['attention']['unpaid']
+        self.assertEqual((unpaid['count'], unpaid['orders']), (1, []))
