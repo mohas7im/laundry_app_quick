@@ -47,4 +47,6 @@ export interface PreferenceList {
 export interface CustomerOptions {
   price_lists: { id: string; name: string; is_default: boolean }[]
   preferences: PreferenceList[]
+  /** May this user change an existing customer's type? (owner and supervisors; the server checks on save) */
+  can_change_type: boolean
 }

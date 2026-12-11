@@ -42,13 +42,10 @@ def _who(row) -> dict:
             'customer_type': row['customer__customer_type']}
 
 
-def totals(branch_id, first: date, last: date) -> dict:
-    agg = _taken(branch_id, first, last).aggregate(
-        sales=Sum('total'), orders=Count('id'), customers=Count('customer_id', distinct=True))
+def _figures(orders) -> dict:
+    agg = orders.aggregate(sales=Sum('total'), orders=Count('id'), customers=Count('customer_id', distinct=True))
     sales, count = agg['sales'] or ZERO, agg['orders']
     return {
-        'from': first.isoformat(),
-        'to': last.isoformat(),
         'sales': money(sales),
         'orders': count,
         'average_order': str(round_money(sales / count if count else ZERO)),
@@ -56,29 +53,43 @@ def totals(branch_id, first: date, last: date) -> dict:
     }
 
 
-def compared_periods(today: date) -> dict:
+def totals(branch_id, first: date, last: date) -> dict:
+    """Sales of the whole shop days first..last (the custom date-range report)."""
+    return {'from': first.isoformat(), 'to': last.isoformat(), **_figures(_taken(branch_id, first, last))}
+
+
+def compared_periods(now: datetime) -> dict:
     """
-    {name: (this period, the period it is compared with)}, each as (first day, last day):
-    today so far / the same weekday last week (the whole day); this week so far / the same
-    days of last week; this month so far / the same days of last month (a shorter month
-    stops at its last day).
+    {name: (this period, the period it is compared with)}, each as (start, end) in shop time;
+    an order belongs to a period when start <= taken < end. `now` must be shop time.
+
+    Like is compared with like, the same amount of elapsed time:
+      today  midnight to now      / the same weekday last week, midnight to the same time of day
+      week   Sunday to now        / last week's Sunday to the same weekday and time
+      month  the 1st to now       / last month's 1st plus the same days and hours
+                                    (a shorter last month stops at its end)
     """
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week = timedelta(days=7)
-    week_start = today - timedelta(days=(today.weekday() + 1) % 7)  # Sunday
-    month_start = today.replace(day=1)
-    last_month_end = month_start - timedelta(days=1)
-    last_month_start = last_month_end.replace(day=1)
+    week_start = midnight - timedelta(days=(now.weekday() + 1) % 7)  # Sunday
+    month_start = midnight.replace(day=1)
+    last_month_start = (month_start - timedelta(days=1)).replace(day=1)
     return {
-        'today': ((today, today), (today - week, today - week)),
-        'week': ((week_start, today), (week_start - week, today - week)),
-        'month': ((month_start, today),
-                  (last_month_start, min(last_month_start + timedelta(days=today.day - 1), last_month_end))),
+        'today': ((midnight, now), (midnight - week, now - week)),
+        'week': ((week_start, now), (week_start - week, now - week)),
+        'month': ((month_start, now),
+                  (last_month_start, min(last_month_start + (now - month_start), month_start))),
     }
 
 
-def summary(branch_id, today: date) -> dict:
-    return {name: {**totals(branch_id, *current), 'previous': totals(branch_id, *previous)}
-            for name, (current, previous) in compared_periods(today).items()}
+def summary(branch_id, now: datetime) -> dict:
+    """Today, this week and this month so far, each with the same elapsed time of the period before."""
+    def figures(start, end):
+        orders = _orders(branch_id).filter(created_at__gte=start, created_at__lt=end)
+        return {'from': start.date().isoformat(), 'until': end.isoformat(), **_figures(orders)}
+
+    return {name: {**figures(*current), 'previous': figures(*previous)}
+            for name, (current, previous) in compared_periods(now).items()}
 
 
 def daily_sales(branch_id, first: date, last: date) -> list:

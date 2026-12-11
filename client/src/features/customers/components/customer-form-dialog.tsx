@@ -85,6 +85,9 @@ function CustomerForm({
     }
   })
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // Free when adding a customer; on an edit only the owner or a supervisor may change the type.
+  // Locked until the options have loaded. The server decides again when saving.
+  const typeLocked = Boolean(customer) && !options.data?.can_change_type
 
   const set = <K extends keyof CustomerRequest>(key: K, value: CustomerRequest[K]) =>
     setValues((v) => ({ ...v, [key]: value }))
@@ -143,12 +146,14 @@ function CustomerForm({
         </FormField>
       </div>
 
-      <FormField label="Customer type" error={errors.customer_type}>
+      <FormField label="Customer type" error={errors.customer_type}
+        hint={typeLocked ? "Only the owner or a supervisor can change this." : undefined}>
         {(f) => (
           <SelectField
             id={f.id}
             aria-invalid={f["aria-invalid"]}
             className="sm:w-1/2"
+            disabled={typeLocked}
             value={values.customer_type}
             options={customerTypes}
             onValueChange={(v) => set("customer_type", v === "company" ? "company" : "individual")}

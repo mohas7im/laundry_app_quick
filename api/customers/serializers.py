@@ -1,13 +1,14 @@
 import re
 from decimal import Decimal
 
-from rest_framework import serializers
+from rest_framework import exceptions, serializers
 
 from catalogue.models import PriceList
 from masters.models import CommonMaster
 from masters.registry import PREFERENCE_TYPES
 from .models import Customer
 from .preferences import preferences_text
+from .rules import can_change_type
 
 
 def normalize_phone(value):
@@ -57,6 +58,13 @@ class CustomerSerializer(serializers.ModelSerializer):
         instance.save(update_fields=[*validated_data, 'updated_at'])
         instance.refresh_from_db()  # answer with what is saved now, the other person's change included
         return instance
+
+    def validate_customer_type(self, value):
+        """Free when adding a customer; changing it later is for the owner or a supervisor (rules.py)."""
+        changed = self.instance is not None and value != self.instance.customer_type
+        if changed and not can_change_type(self.context.get('request')):
+            raise exceptions.PermissionDenied('Only the owner or a supervisor can change the customer type.')
+        return value
 
     def validate_name(self, value):
         value = value.strip()

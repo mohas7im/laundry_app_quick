@@ -30,14 +30,18 @@ def snapshot():
     """
     Every query inside sees the database as it was at one moment, and cannot write
     (PostgreSQL: a REPEATABLE READ, READ ONLY transaction). Readers never block the counter.
-    Inside a transaction that is already open (the test runner's) it adds nothing.
+
+    It must be the outermost transaction, or the isolation level cannot be set. `durable=True`
+    makes Django enforce that: inside any other open transaction this raises RuntimeError, so
+    the snapshot can never be skipped silently in the running app. The one transaction Django
+    lets a durable block sit inside is the one its test runner wraps around each TestCase;
+    only there is the isolation step left out (SnapshotTests covers the real path).
     """
-    if connection.in_atomic_block:
-        yield
-        return
-    with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')  # fixed text, no input
+    inside_test_transaction = connection.in_atomic_block
+    with transaction.atomic(durable=True):
+        if not inside_test_transaction:
+            with connection.cursor() as cursor:
+                cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')  # fixed text, no input
         yield
 
 
@@ -89,17 +93,18 @@ class OwnerReportView(APIView):
 class OwnerSummaryView(OwnerReportView):
     """
     GET /api/owner/summary/ — sales today, this week and this month so far, each with the
-    period it is compared with, and the last 30 days day by day.
+    same elapsed time of the period before (`previous`), and the last 30 days day by day.
     ?from=YYYY-MM-DD&to=YYYY-MM-DD adds `range`: the same totals and days for those dates.
     """
 
     message = 'Sales summary retrieved successfully.'
 
     def report(self, request, branch_id):
-        today = timezone.localdate()
+        now = timezone.localtime()  # shop time
+        today = now.date()
         return {
             'date': today.isoformat(),
-            **oq.summary(branch_id, today),
+            **oq.summary(branch_id, now),
             'last_30_days': oq.daily_sales(branch_id, today - timedelta(days=29), today),
             'range': _range(request, branch_id),
         }

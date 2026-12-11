@@ -103,8 +103,41 @@ class CustomerApiTests(Base):
         # an edit of another field (what the form sends when the type was not touched) leaves the type alone
         res = self.client.patch(url, {'phone': '0501234563', 'notes': 'Invoice monthly'}, format='json')
         self.assertEqual((body(res)['phone'], body(res)['customer_type']), ('0501234563', 'company'))
+
+    def test_only_the_owner_or_a_supervisor_changes_the_type_later(self):
+        supervisor, driver = make_role('Supervisor', ALL), make_role('Driver', ALL)
+        self.make_user('driver@shop.com', roles=[(driver, self.dxb)])
+        self.make_user('supervisor@shop.com', roles=[(supervisor, self.shj)])
+        can_change = lambda: body(self.client.get('/api/customers/options/'))['can_change_type']  # noqa: E731
+
+        self.login(self.staff([(self.counter, self.dxb)]), self.dxb)     # a cashier chooses the type when adding
+        hotel = body(self.client.post('/api/customers/', {'name': 'B Hotel', 'phone': '0501234562',
+                                                          'customer_type': 'company'}, format='json'))
+        self.assertEqual(hotel['customer_type'], 'company')
+        url = f"/api/customers/{hotel['id']}/"
+
+        for email in ('cashier@shop.com', 'driver@shop.com'):             # …but cannot change it afterwards
+            self.login(email, self.dxb)
+            self.assertFalse(can_change(), email)
+            res = self.client.patch(url, {'customer_type': 'individual', 'notes': 'Sneaked in'}, format='json')
+            self.assertEqual((res.status_code, res.data['errors'][0]['error_code']), (403, 'PERMISSION_DENIED'), email)
+            saved = Customer.objects.get(pk=hotel['id'])
+            self.assertEqual((saved.customer_type, saved.notes), ('company', ''), email)   # nothing was saved
+            # sending the type it already has is not a change: their other edits still work
+            res = self.client.patch(url, {'customer_type': 'company', 'email': 'desk@hotel.example'}, format='json')
+            self.assertEqual((res.status_code, body(res)['email']), (200, 'desk@hotel.example'), email)
+            self.assertEqual(self.client.put(url, {'name': 'B Hotel', 'phone': '0501234562',
+                                                   'customer_type': 'individual'}, format='json').status_code, 403)
+
+        self.login('supervisor@shop.com', self.shj)                       # a supervisor may, from any branch:
+        self.assertTrue(can_change())                                     # customers are one shared list
         res = self.client.patch(url, {'customer_type': 'individual'}, format='json')
-        self.assertEqual(body(res)['customer_type'], 'individual')
+        self.assertEqual((res.status_code, body(res)['customer_type']), (200, 'individual'))
+
+        self.login('owner@shop.com', self.dxb)
+        self.assertTrue(can_change())
+        res = self.client.patch(url, {'customer_type': 'company'}, format='json')
+        self.assertEqual((res.status_code, body(res)['customer_type']), (200, 'company'))
 
     def test_edits_of_different_fields_do_not_undo_each_other(self):
         hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb)
