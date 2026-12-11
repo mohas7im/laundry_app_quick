@@ -75,6 +75,18 @@ export const authService = {
     }
   },
 
+  /** True when this server has owner sign-in with Google switched on. Any failure counts as off. */
+  async googleSignInEnabled(): Promise<boolean> {
+    try {
+      const { data } = await apiClient.get<{ data: { enabled: boolean } }>(ENDPOINTS.auth.google, {
+        skipAuthRedirect: true,
+      })
+      return data.data.enabled === true
+    } catch {
+      return false
+    }
+  },
+
   /** Changes the password. Django logs out other devices and re-issues cookies. */
   async changePassword(payload: ChangePasswordPayload): Promise<void> {
     await apiClient.post(ENDPOINTS.auth.changePassword, payload)

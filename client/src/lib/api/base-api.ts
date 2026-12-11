@@ -42,7 +42,7 @@ const axiosBaseQuery: BaseQueryFn<ApiRequest | string, unknown, QueryError> = as
  * Cache tags. A query "provides" tags; a mutation "invalidates" them, and every
  * query holding an invalidated tag refetches.
  */
-export const TAGS = ["Branch", "Role", "User", "Menu", "MyMenu", "PermissionMatrix", "RolePermissions"] as const
+export const TAGS = ["Branch", "Role", "User", "Menu", "MyMenu", "PermissionMatrix", "RolePermissions", "OwnerEmail"] as const
 
 export const baseApi = createApi({
   reducerPath: "api",

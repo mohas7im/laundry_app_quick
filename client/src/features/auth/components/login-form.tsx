@@ -19,6 +19,22 @@ function safeNext(next: string | null): string {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/"
 }
 
+/** Plain words for /login?google=<reason>, where a refused Google sign-in lands (accounts/google_views.py). */
+function googleSignInError(reason: string | null): string | null {
+  switch (reason) {
+    case null:
+      return null
+    case "not_allowed":
+      return "This Google account is not on the owner list. Ask the owner to add it."
+    case "unverified":
+      return "Google has not verified this email address yet. Verify it with Google, then try again."
+    case "account":
+      return "This email belongs to a staff account, or to an account that is switched off. Ask the owner."
+    default:
+      return "Google sign-in did not finish. Please try again."
+  }
+}
+
 export function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
   const { login } = useAuth()
   const navigate = useNavigate()
@@ -28,7 +44,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"form">)
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => googleSignInError(params.get("google")))
   const [pending, setPending] = useState(false)
 
   // Set synchronously, so a double-click or repeated Enter can't start a second

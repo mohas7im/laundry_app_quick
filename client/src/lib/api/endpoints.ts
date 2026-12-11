@@ -23,7 +23,11 @@ export const ENDPOINTS = {
     me: "/api/auth/me/",
     switchBranch: "/api/auth/switch-branch/",
     changePassword: "/api/auth/change-password/",
+    // owner sign-in with Google: `google` says if it is switched on; `googleStart` is a page visit, not an API call
+    google: "/api/auth/google/",
+    googleStart: "/api/auth/google/start/",
   },
+  owner: { googleEmails: crud("/api/owner/google-emails") },
 
   branches: crud("/api/branches"),
   roles: crud("/api/roles"),
