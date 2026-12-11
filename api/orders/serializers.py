@@ -92,28 +92,32 @@ def is_custom_item(item) -> bool:
     return item.name.strip().lower() == CUSTOM_ITEM
 
 
-def price_changes(priced) -> list[str]:
+def price_changes(priced, prefix='') -> list[str]:
     """
     For the timeline: one note per custom item and per changed price. Each fits the note's 200
-    characters in full (reason up to 120, custom name up to 80), so nothing is cut. The timeline rows
+    characters in full (reason up to 120, custom name up to 80, with the "Edited: " prefix too), so nothing is cut. The timeline rows
     stay when an edit replaces the lines, so they are the lasting record of who changed which price.
     """
     notes = []
     for line, unit_price, _min, _result, list_price in priced:
         if is_custom_item(line['item']):
-            notes.append(f"Custom item: {line['custom_name'].strip()} at {unit_price}")
+            notes.append(f"{prefix}Custom item: {line['custom_name'].strip()} at {unit_price}")
         elif list_price is not None:
-            notes.append(f"Price changed: {line['item'].name[:30]} {list_price} -> {unit_price} "
+            notes.append(f"{prefix}Price changed: {line['item'].name[:22]} {list_price} -> {unit_price} "
                          f"({line['price_reason'].strip()})")
     return notes
 
 
-def save_price_changes(order, priced, user):
-    """One timeline row per custom item / changed price of the lines just saved."""
+def save_price_changes(order, priced, user, prefix=''):
+    """
+    One timeline row per custom item / changed price of the lines just saved. These rows are not status
+    changes: on a new order they are written before the "received" row, and on an edit they carry the
+    "Edited: " prefix, so "who moved it to this status" (OrderListSerializer) never picks them.
+    """
     OrderStatusHistory.objects.bulk_create([
         OrderStatusHistory(order=order, status=order.status, stage_name=order.stage.name if order.stage_id else '',
                            note=note, changed_by=user)
-        for note in price_changes(priced)
+        for note in price_changes(priced, prefix)
     ])
 
 
@@ -140,8 +144,6 @@ class LineInputSerializer(serializers.Serializer):
             raise serializers.ValidationError({'custom_name': 'Write the name of the custom item.'})
         if custom and attrs['unit_price'] is None:
             raise serializers.ValidationError({'unit_price': 'Enter the price of the custom item.'})
-        if not custom and attrs['unit_price'] is not None and not attrs['price_reason'].strip():
-            raise serializers.ValidationError({'price_reason': 'Say why the price is changed.'})
         is_unit = attrs['item'].pricing_type.code == Item.PricingType.UNIT
         if is_unit and attrs['quantity'] != attrs['quantity'].to_integral():
             raise serializers.ValidationError({'quantity': 'Use a whole number of pieces.'})
@@ -252,6 +254,9 @@ class OrderInputSerializer(serializers.Serializer):
             # Comfort: a price changed at the counter wins (no minimum); the list price is kept for the record.
             # A "changed" price equal to the list price is not a change: the minimum still applies.
             changed = override is not None and override != list_unit
+            if changed and not line['price_reason'].strip():
+                errors[f'lines[{index}].price_reason'] = 'Say why the price is changed.'
+                continue
             unit_price = override if changed else list_unit
             min_price = None if changed else price.min_price
             result = price_line(LineInput(unit_price=unit_price, quantity=line['quantity'], min_price=min_price,
@@ -399,8 +404,8 @@ class OrderCreateSerializer(OrderInputSerializer):
         self._save_lines(order)
         if data['paid_amount'] > 0:
             record_payment(order, data['paid_amount'], data['payment_method'], user)  # adds to paid_amount
+        save_price_changes(order, data['priced'], user)  # before the status row, see there
         OrderStatusHistory.objects.create(order=order, status=Order.Status.RECEIVED, changed_by=user)
-        save_price_changes(order, data['priced'], user)
         self._save_customer_notes()
         return order
 
@@ -456,7 +461,7 @@ class OrderUpdateSerializer(OrderInputSerializer):
         OrderStatusHistory.objects.create(order=order, status=order.status,
                                           stage_name=order.stage.name if order.stage_id else '',
                                           note=note[:200], changed_by=user)
-        save_price_changes(order, data['priced'], user)
+        save_price_changes(order, data['priced'], user, prefix='Edited: ')
         self._save_customer_notes()
         return order
 

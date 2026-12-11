@@ -144,6 +144,11 @@ class OrderApiTests(OrderFixture):
         self.assertEqual(body(res)['total'], '30.00')
         same = OrderLine.objects.latest('order__created_at')
         self.assertEqual((same.list_price, same.price_reason, str(same.min_price)), (None, '', '30.00'))
+        self.assertFalse(OrderStatusHistory.objects.filter(order=same.order, note__contains='Price changed').exists())
+        # ... and needs no reason
+        res = self.order(lines=[{'item': str(self.kandura.id), 'service': str(self.dry.id), 'quantity': '1',
+                                 'unit_price': '15.00'}])
+        self.assertEqual((res.status_code, body(res)['total']), (201, '15.00'))
         # a real change has no minimum
         res = self.order(lines=[{'item': str(self.laundry.id), 'service': str(self.wash.id), 'quantity': '1',
                                  'unit_price': '10.00', 'price_reason': 'Small bag'}])

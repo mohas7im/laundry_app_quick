@@ -334,7 +334,7 @@ function PosScreen({
             minPrice: changed || !p || p.min_price === null ? null : toCents(p.min_price),
             upcharges: line.upcharges.map((id) => upcharges.get(id)!).filter(Boolean),
           })
-    return { line, unit, listUnit, total }
+    return { line, unit, listUnit, total, changed }
   })
   const missingPrice = priced.filter((p) => p.total === null)
   const totals = orderTotals(
@@ -502,7 +502,8 @@ function PosScreen({
       toast.error("Enter a valid price for every changed line.")
       return
     }
-    if (lines.some((l) => l.price !== undefined && l.customName === undefined && !(l.priceReason ?? "").trim())) {
+    // the same rule as the server: a reason is needed when the price really differs from the list price
+    if (priced.some((p) => p.changed && p.line.customName === undefined && !(p.line.priceReason ?? "").trim())) {
       toast.error("Write why the price is changed.")
       return
     }

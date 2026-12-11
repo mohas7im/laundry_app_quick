@@ -45,7 +45,7 @@ class CounterExtrasTests(OrderFixture):
                                        {**line, 'service': str(self.dry.id), 'unit_price': '12.00'}]))
 
         def notes():
-            return sorted(OrderStatusHistory.objects.filter(order=order['id'], note__startswith='Price changed')
+            return sorted(OrderStatusHistory.objects.filter(order=order['id'], note__contains='Price changed')
                           .values_list('note', flat=True))
 
         self.assertEqual(notes(), [f'Price changed: Kandura 15.00 -> 12.00 ({reason})',
@@ -57,7 +57,8 @@ class CounterExtrasTests(OrderFixture):
         res = self.edit(order, lines=[{**line, 'service': str(self.wash.id), 'unit_price': '6.00'}])
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(len(notes()), 3)
-        self.assertIn(f'Price changed: Kandura 8.50 -> 6.00 ({reason})', notes())
+        self.assertIn(f'Edited: Price changed: Kandura 8.50 -> 6.00 ({reason})', notes())
+        self.assertLessEqual(max(len(note) for note in notes()), 200)
 
     def test_piece_notes(self):
         res = self.order(lines=[{
