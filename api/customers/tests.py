@@ -81,6 +81,22 @@ class CustomerApiTests(Base):
         self.assertEqual(error_fields(post(name='B', phone='123')), {'phone'})          # too short
         self.assertEqual(error_fields(post(name='B', phone='0509999999', email='x')), {'email'})
 
+    def test_customer_type(self):
+        self.login(self.staff([(self.counter, self.dxb)]), self.dxb)
+        created = body(self.client.post('/api/customers/', {'name': 'A', 'phone': '0501234561'}, format='json'))
+        self.assertEqual(created['customer_type'], 'individual')          # the default
+        hotel = body(self.client.post('/api/customers/', {'name': 'B Hotel', 'phone': '0501234562',
+                                                          'customer_type': 'company'}, format='json'))
+        self.assertEqual(hotel['customer_type'], 'company')
+
+        url = f"/api/customers/{hotel['id']}/"
+        for wrong in ('vip', 'Company', ''):                              # only the two values, exactly
+            res = self.client.patch(url, {'customer_type': wrong}, format='json')
+            self.assertEqual((res.status_code, error_fields(res)), (400, {'customer_type'}), wrong)
+        self.assertEqual(Customer.objects.get(pk=hotel['id']).customer_type, 'company')
+        res = self.client.patch(url, {'customer_type': 'individual'}, format='json')
+        self.assertEqual(body(res)['customer_type'], 'individual')
+
     def test_owner_has_customers_menu(self):
         self.login('owner@shop.com', self.dxb)
         codes = [m['code'] for m in body(self.client.get('/api/menus/my/'))]

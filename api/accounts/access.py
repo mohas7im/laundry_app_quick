@@ -11,6 +11,7 @@ Permissions are "<menu code>.<action>" (see the menus table).
 - menu_permission('branches')        → admin API: GET needs branches.view, POST .create,
                                        PUT/PATCH .edit, DELETE .delete (org-wide roles, DB)
 - org_permission('users.reset')      → one specific organization-level permission (DB)
+- IsOwner                            → the owner's reports: the Owner role, organization-wide (DB)
 - branch_permission('orders.create') → permission class for branch work (access-token claims)
 - branch_menu_permission('customers') → branch page's API: method → action, like menu_permission,
                                        but from the active branch's permissions (access-token claims)
@@ -144,6 +145,23 @@ def branch_permission(*codes):
 
     HasBranchPermission.__name__ = f'HasBranchPermission({", ".join(codes)})'
     return HasBranchPermission
+
+
+class IsOwner(permissions.BasePermission):
+    """
+    The business owner only (the owner's reports). The user must hold the Owner role
+    organization-wide. Checked against the database, not the token, and nothing else
+    opens it: no other role, no permission code, no flag on the account.
+    """
+
+    message = 'Only the owner can see this.'
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return False
+        if not hasattr(request, '_access'):
+            request._access = get_access(request.user)
+        return request._access.is_owner
 
 
 METHOD_ACTIONS = {

@@ -19,10 +19,16 @@ import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/errors"
 import { useRecords } from "@/lib/use-records"
 import { createCustomer, getCustomerOptions, updateCustomer } from "../services/customer.service"
-import type { Customer, CustomerOptions, CustomerRequest } from "../types"
+import type { Customer, CustomerOptions, CustomerRequest, CustomerType } from "../types"
+
+const customerTypes: { value: CustomerType; label: string }[] = [
+  { value: "individual", label: "Individual" },
+  { value: "company", label: "Company" },
+]
 
 const empty: CustomerRequest = {
   name: "",
+  customer_type: "individual",
   phone: "",
   email: "",
   address: "",
@@ -72,8 +78,11 @@ function CustomerForm({
   const options = useRecords(getCustomerOptions, null as CustomerOptions | null)
   const [values, setValues] = useState<CustomerRequest>(() => {
     if (!customer) return empty
-    const { name, phone, email, address, notes, preferences, price_list, discount_percent } = customer
-    return { name, phone, email, address, notes, preferences, price_list, discount_percent: String(Number(discount_percent)) }
+    const { name, customer_type, phone, email, address, notes, preferences, price_list, discount_percent } = customer
+    return {
+      name, customer_type, phone, email, address, notes, preferences, price_list,
+      discount_percent: String(Number(discount_percent)),
+    }
   })
   const [errors, setErrors] = useState<Record<string, string>>({})
 
@@ -128,6 +137,19 @@ function CustomerForm({
           )}
         </FormField>
       </div>
+
+      <FormField label="Customer type" error={errors.customer_type}>
+        {(f) => (
+          <SelectField
+            id={f.id}
+            aria-invalid={f["aria-invalid"]}
+            className="sm:w-1/2"
+            value={values.customer_type}
+            options={customerTypes}
+            onValueChange={(v) => set("customer_type", v === "company" ? "company" : "individual")}
+          />
+        )}
+      </FormField>
 
       <FormField label="Email" error={errors.email}>
         {(f) => <Input {...f} type="email" value={values.email} onChange={(e) => set("email", e.target.value)} />}

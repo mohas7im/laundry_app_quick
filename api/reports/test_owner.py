@@ -1,0 +1,254 @@
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from django.test import SimpleTestCase
+
+from accounts.test_management import PASSWORD, Base, make_role
+from accounts.tests import body, error_fields
+from catalogue.models import PriceList
+from customers.models import Customer
+from orders.models import Order
+from roles.models import UserRole
+from .owner_queries import compared_periods
+
+DUBAI = ZoneInfo('Asia/Dubai')
+NOW = datetime(2026, 12, 9, 10, 0, tzinfo=DUBAI)  # a Wednesday; the shop week began on Sunday 6 December
+PATHS = ('summary/', 'receivables/', 'customers/', 'shop-now/')
+
+
+def at(month, day, hour=12, minute=0, second=0):
+    """A moment in 2026, shop time."""
+    return datetime(2026, month, day, hour, minute, second, tzinfo=DUBAI)
+
+
+class ComparedPeriodsTests(SimpleTestCase):
+    def test_week_starts_on_sunday(self):
+        periods = compared_periods(date(2026, 12, 6))  # a Sunday: the week is one day old
+        self.assertEqual(periods['week'], ((date(2026, 12, 6), date(2026, 12, 6)),
+                                           (date(2026, 11, 29), date(2026, 11, 29))))
+        periods = compared_periods(date(2026, 12, 5))  # a Saturday: the whole week
+        self.assertEqual(periods['week'], ((date(2026, 11, 29), date(2026, 12, 5)),
+                                           (date(2026, 11, 22), date(2026, 11, 28))))
+        self.assertEqual(periods['today'][1], (date(2026, 11, 28), date(2026, 11, 28)))
+
+    def test_shorter_last_month_stops_at_its_last_day(self):
+        self.assertEqual(compared_periods(date(2026, 3, 31))['month'],
+                         ((date(2026, 3, 1), date(2026, 3, 31)), (date(2026, 2, 1), date(2026, 2, 28))))
+        self.assertEqual(compared_periods(date(2026, 1, 15))['month'][1], (date(2025, 12, 1), date(2025, 12, 15)))
+
+
+class OwnerReportTests(Base):
+    """The numbers, as the owner, with the clock held at NOW. Orders are written straight to the database."""
+
+    def setUp(self):
+        super().setUp()
+        clock = mock.patch('django.utils.timezone.now', return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.prices = PriceList.objects.create(name='Walk-in', is_default=True)
+        self.made = 0
+        self.ali = self.customer('Ali', at(12, 3))
+        self.acme = self.customer('Acme Hotel', at(11, 30, 23, 59, 59), customer_type='company')
+        self.as_owner()
+
+    def customer(self, name, created, **extra):
+        self.made += 1
+        customer = Customer.objects.create(name=name, phone=f'+9715000000{self.made:02d}', branch=self.dxb, **extra)
+        Customer.objects.filter(pk=customer.pk).update(created_at=created)
+        return customer
+
+    def order(self, total, taken, customer=None, paid='0', **extra):
+        self.made += 1
+        extra.setdefault('branch', self.dxb)
+        order = Order.objects.create(
+            number=f'T-{self.made:04d}', customer=customer or self.ali, price_list=self.prices, ready_by=taken,
+            subtotal=Decimal(total), total=Decimal(total), vat_amount=Decimal('0'), paid_amount=Decimal(paid),
+            created_by=self.owner, **extra)
+        Order.objects.filter(pk=order.pk).update(created_at=taken)
+        return order
+
+    def get(self, path):
+        res = self.client.get(f'/api/owner/{path}')
+        self.assertEqual(res.status_code, 200, res.data)
+        return body(res)
+
+    @staticmethod
+    def numbers(period):
+        return period['sales'], period['orders'], period['average_order'], period['customers']
+
+    def test_summary(self):
+        self.order('100.00', at(12, 9, 0, 0))                             # midnight: the first moment of today
+        self.order('50.50', at(12, 9, 9), self.acme)
+        self.order('30.02', at(12, 8, 23, 59, 59))                        # a second before midnight: yesterday
+        self.order('999.00', at(12, 9, 8), status='cancelled')            # never counted
+        self.order('40.00', at(12, 2, 23, 30))                            # Wednesday of last week
+        self.order('20.00', at(12, 6, 0, 0), self.acme, branch=self.shj)  # Sunday: this week begins
+        self.order('10.00', at(12, 5, 23, 59, 59))                        # Saturday: still last week
+        self.order('5.00', at(11, 29, 0, 0))                              # Sunday of last week
+        self.order('70.00', at(11, 9))                                    # last month, within the same days
+        self.order('60.00', at(11, 10, 0, 0))                             # last month, one day too late
+
+        d = self.get('summary/')
+        self.assertEqual((d['date'], d['range']), ('2026-12-09', None))
+        self.assertEqual(self.numbers(d['today']), ('150.50', 2, '75.25', 2))
+        self.assertEqual(self.numbers(d['today']['previous']), ('40.00', 1, '40.00', 1))
+        self.assertEqual((d['today']['previous']['from'], d['today']['previous']['to']), ('2026-12-02', '2026-12-02'))
+        self.assertEqual(self.numbers(d['week']), ('200.52', 4, '50.13', 2))
+        self.assertEqual((d['week']['from'], d['week']['to']), ('2026-12-06', '2026-12-09'))
+        self.assertEqual(self.numbers(d['week']['previous']), ('45.00', 2, '22.50', 1))
+        self.assertEqual(self.numbers(d['month']), ('250.52', 6, '41.75', 2))
+        self.assertEqual(self.numbers(d['month']['previous']), ('70.00', 1, '70.00', 1))
+        self.assertEqual((d['month']['previous']['from'], d['month']['previous']['to']), ('2026-11-01', '2026-11-09'))
+
+        days = d['last_30_days']
+        self.assertEqual((len(days), days[0], days[-1]), (30, {'date': '2026-11-10', 'sales': '60.00', 'orders': 1},
+                                                          {'date': '2026-12-09', 'sales': '150.50', 'orders': 2}))
+        self.assertEqual((days[-2]['sales'], days[-3]), ('30.02', {'date': '2026-12-07', 'sales': '0.00', 'orders': 0}))
+
+        shj = self.get(f'summary/?branch={self.shj.id}')
+        self.assertEqual(self.numbers(shj['today']), ('0.00', 0, '0.00', 0))
+        self.assertEqual(self.numbers(shj['week']), ('20.00', 1, '20.00', 1))
+
+    def test_summary_date_range(self):
+        self.order('70.00', at(11, 9, 0, 0))
+        self.order('60.00', at(11, 10, 23, 59, 59), self.acme)
+        self.order('1.00', at(11, 11, 0, 0))
+        self.order('1.00', at(11, 8, 23, 59, 59))
+        report = self.get('summary/?from=2026-11-09&to=2026-11-10')['range']
+        self.assertEqual(self.numbers(report), ('130.00', 2, '65.00', 2))
+        self.assertEqual(report['daily'], [{'date': '2026-11-09', 'sales': '70.00', 'orders': 1},
+                                           {'date': '2026-11-10', 'sales': '60.00', 'orders': 1}])
+
+        def bad(query):
+            res = self.client.get(f'/api/owner/summary/?{query}')
+            self.assertEqual(res.status_code, 400, query)
+            return error_fields(res)
+
+        self.assertEqual(bad('from=2026-11-10&to=2026-11-09'), {'to'})   # ends before it starts
+        self.assertEqual(bad('from=2026-11-10'), {'to'})                 # both are needed
+        self.assertEqual(bad('to=2026-11-10'), {'from'})
+        self.assertEqual(bad('from=10/11/2026&to=2026-11-10'), {'from'})
+        self.assertEqual(bad('from=2025-01-01&to=2026-12-01'), {'to'})   # more than a year
+        self.assertEqual(bad('branch=dubai'), {'branch'})
+        self.assertEqual(bad(f'branch={uuid.uuid4()}'), {'branch'})
+
+    def test_receivables(self):
+        self.order('100.00', at(12, 5, 10), paid='40.00')                 # 4 days old, owes 60
+        self.order('50.00', at(11, 20, 10), status='collected')           # 19 days, taken away without paying
+        self.order('10.00', at(12, 2, 10))                                # exactly 7 days: still 0-7
+        self.order('10.00', at(12, 1, 10))                                # exactly 8 days: 8-30
+        self.order('300.00', at(10, 1, 10), self.acme, paid='100.00')     # 69 days, owes 200
+        self.order('7.00', at(11, 9, 10), self.acme)                      # exactly 30 days: 8-30
+        self.order('7.00', at(11, 8, 10), self.acme)                      # exactly 31 days: over 30
+        self.order('25.00', at(12, 8, 10), self.acme, branch=self.shj, status='ready')
+        self.order('80.00', at(12, 8), paid='80.00')                      # paid in full: nothing owed
+        self.order('500.00', at(12, 8), status='cancelled')               # cancelled: nothing owed
+
+        d = self.get('receivables/')
+        self.assertEqual((d['amount'], d['bills'], d['customers']), ('369.00', 8, 2))
+        self.assertEqual((d['company'], d['individual']), ({'amount': '239.00', 'bills': 4},
+                                                           {'amount': '130.00', 'bills': 4}))
+        self.assertEqual(d['collected_unpaid'], {'amount': '50.00', 'bills': 1})
+        self.assertEqual(d['aging'], [{'days': '0-7', 'amount': '95.00', 'bills': 3},
+                                      {'days': '8-30', 'amount': '67.00', 'bills': 3},
+                                      {'days': 'over_30', 'amount': '207.00', 'bills': 2}])
+        self.assertEqual(d['by_customer'], [
+            {'id': str(self.acme.id), 'name': 'Acme Hotel', 'customer_type': 'company', 'amount': '239.00',
+             'bills': 4, 'collected_unpaid_bills': 0, 'oldest_bill_days': 69},
+            {'id': str(self.ali.id), 'name': 'Ali', 'customer_type': 'individual', 'amount': '130.00',
+             'bills': 4, 'collected_unpaid_bills': 1, 'oldest_bill_days': 19},
+        ])
+
+        dxb = self.get(f'receivables/?branch={self.dxb.id}')
+        self.assertEqual((dxb['amount'], dxb['by_customer'][0]['amount']), ('344.00', '214.00'))
+        page = self.get('receivables/?page_size=1&page_number=2')['by_customer']
+        self.assertEqual(([c['name'] for c in page['items']], page['total_count']), (['Ali'], 2))
+
+    def test_nothing_owed(self):
+        self.order('80.00', at(12, 8), paid='80.00')
+        d = self.get('receivables/')
+        self.assertEqual((d['amount'], d['bills'], d['customers'], d['by_customer']), ('0.00', 0, 0, []))
+        self.assertEqual(d['collected_unpaid'], {'amount': '0.00', 'bills': 0})
+
+    def test_customers(self):
+        old = self.customer('Old Co', at(9, 1), customer_type='company')
+        zed = self.customer('Zed', at(8, 1))
+        edge = self.customer('Edge', at(8, 1))
+        self.customer('Never Ordered', at(8, 1))                          # no orders at all: not "lapsed"
+        self.order('400.00', at(9, 5), old)
+        self.order('100.00', at(10, 1), old)                              # last real order: 69 days ago
+        self.order('77.00', at(12, 8), old, status='cancelled')           # a cancelled order is not a visit
+        self.order('20.00', at(10, 10, 10), edge)                         # exactly 60 days ago: not lapsed yet
+        self.order('120.00', at(12, 7), zed, branch=self.shj)
+        self.order('90.00', at(12, 8))
+        self.order('15.00', at(11, 30, 23))                               # last month: not in this month's top
+
+        d = self.get('customers/')
+        new = d['new_this_month']                                         # Acme joined a second before the month
+        self.assertEqual((new['count'], [c['name'] for c in new['recent']]), (1, ['Ali']))
+        self.assertEqual(d['lapsed'], {'days': 60, 'count': 1, 'customers': [
+            {'id': str(old.id), 'name': 'Old Co', 'customer_type': 'company', 'lifetime_spend': '500.00',
+             'last_order_at': '2026-10-01T12:00:00+04:00'}]})
+        self.assertEqual([(c['name'], c['sales'], c['orders']) for c in d['top_this_month']],
+                         [('Zed', '120.00', 1), ('Ali', '90.00', 1)])
+
+        shj = self.get(f'customers/?branch={self.shj.id}')
+        self.assertEqual((shj['new_this_month']['count'], shj['lapsed']['count']), (0, 0))
+        self.assertEqual([c['name'] for c in shj['top_this_month']], ['Zed'])
+
+    def test_shop_now(self):
+        self.order('10.00', at(12, 9, 9))
+        self.order('10.00', at(12, 8))
+        self.order('10.00', at(12, 1), status='ready', ready_at=at(12, 8))
+        self.order('10.00', at(11, 20), status='ready', ready_at=at(12, 1, 10))                        # 8 days
+        self.order('10.00', at(11, 20), status='ready', ready_at=at(12, 2, 10), branch=self.shj)  # exactly 7: not yet
+        self.order('10.00', at(11, 20), status='collected')
+        self.order('10.00', at(12, 8), status='cancelled')
+        self.assertEqual(self.get('shop-now/'), {'in_production': 2, 'ready': 3, 'ready_over_7_days': 1})
+        self.assertEqual(self.get(f'shop-now/?branch={self.shj.id}'),
+                         {'in_production': 0, 'ready': 1, 'ready_over_7_days': 0})
+
+
+class OwnerOnlyTests(Base):
+    """Only a user holding the Owner role for the whole business gets in; it is checked on every request."""
+
+    def statuses(self):
+        return {self.client.get(f'/api/owner/{path}').status_code for path in PATHS}
+
+    def login(self, email):
+        self.client.force_authenticate(None)
+        res = self.client.post('/api/auth/login/', {'email': email, 'password': PASSWORD}, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def test_not_logged_in(self):
+        self.assertEqual(self.statuses(), {401})
+
+    def test_staff_roles_are_refused(self):
+        everything = ['dashboard.view', 'reports.view', 'reports.print', 'customers.view', 'orders.view']
+        supervisor, driver = make_role('Supervisor', everything), make_role('Driver', ['orders.view'])
+        staff = {
+            'cashier': [(self.cashier, self.dxb)],
+            'supervisor': [(supervisor, self.dxb)],
+            'driver': [(driver, self.dxb)],
+            'admin': [(self.admin, None), (supervisor, None)],   # whole business, every report permission
+            'branch-owner': [(self.owner_role, self.dxb)],       # the Owner role, but for one branch only
+        }
+        for name, roles in staff.items():
+            self.make_user(f'{name}@shop.com', roles=roles)
+            self.login(f'{name}@shop.com')
+            self.assertEqual(self.statuses(), {403}, name)
+        res = self.client.get('/api/owner/summary/')
+        self.assertEqual(res.data['errors'][0]['error_code'], 'PERMISSION_DENIED')
+
+    def test_owner_reads_and_cannot_write(self):
+        self.login('owner@shop.com')
+        self.assertEqual(self.statuses(), {200})
+        self.assertEqual({self.client.post(f'/api/owner/{path}').status_code for path in PATHS}, {405})
+
+    def test_losing_the_owner_role_closes_it_at_once(self):
+        self.login('owner@shop.com')
+        UserRole.objects.filter(user=self.owner).delete()  # the token still says "owner"; the database decides
+        self.assertEqual(self.statuses(), {403})

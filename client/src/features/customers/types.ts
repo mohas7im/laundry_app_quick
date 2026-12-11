@@ -1,7 +1,11 @@
+export type CustomerType = "individual" | "company"
+
 // Mirrors customers.serializers.CustomerSerializer
 export interface Customer {
   id: string
   name: string
+  /** A person or a company; the owner's reports split money owed by it. */
+  customer_type: CustomerType
   /** Stored normalised, e.g. "+971501234567". */
   phone: string
   email: string
@@ -29,7 +33,7 @@ export interface Customer {
 /** What the form sends on create/update; the server sets id, branch and dates. */
 export type CustomerRequest = Pick<
   Customer,
-  "name" | "phone" | "email" | "address" | "notes" | "preferences" | "price_list" | "discount_percent"
+  "name" | "customer_type" | "phone" | "email" | "address" | "notes" | "preferences" | "price_list" | "discount_percent"
 >
 
 /** A preference question and its options (Common Masters PREF_*). */

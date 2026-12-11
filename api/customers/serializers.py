@@ -31,7 +31,7 @@ class CustomerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Customer
-        fields = ['id', 'name', 'phone', 'email', 'address', 'notes', 'preferences', 'preferences_text',
+        fields = ['id', 'name', 'customer_type', 'phone', 'email', 'address', 'notes', 'preferences', 'preferences_text',
                   'price_list', 'price_list_name', 'discount_percent', 'branch', 'branch_name', 'balance',
                   'created_at', 'updated_at']
         # branch: set from the active branch on create, never changed
@@ -39,6 +39,7 @@ class CustomerSerializer(serializers.ModelSerializer):
         # the model's unique check would run on the raw input; validate_phone checks the normalised number
         extra_kwargs = {
             'name': {'error_messages': {'blank': "Enter the customer's name.", 'required': "Enter the customer's name."}},
+            'customer_type': {'error_messages': {'invalid_choice': 'Choose Individual or Company.'}},
             'phone': {
                 'validators': [],
                 'error_messages': {'blank': 'Enter a phone number.', 'required': 'Enter a phone number.'},
