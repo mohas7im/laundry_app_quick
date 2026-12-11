@@ -2,13 +2,14 @@
 Money in and out of orders (M6). Every payment and refund goes through record_payment():
 
 - It points at the cashier's open shift at the order's branch, so the cash-up counts it.
-- Cash needs an open shift: cash taken or given back outside a shift could never be
-  counted. Card and bank need none (they are still linked when a shift is open).
+- Cash is never blocked (Comfort, like CleanCloud): with no open shift, the first cash
+  payment opens the cashier's shift by itself (float 0), so the cash-up still counts it.
+  Card and bank open none (they are still linked when a shift is open).
 - order.paid_amount follows: + a payment, − a refund.
 """
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from rest_framework import serializers
 
@@ -20,17 +21,42 @@ from .models import Order, Payment
 PAID_NOW = {Order.PaymentMethod.CASH, Order.PaymentMethod.CARD, Order.PaymentMethod.BANK}
 MONEY = {'max_digits': 10, 'decimal_places': 2}
 
-NO_SHIFT = 'Open your cash shift (Cash-up page) before taking or giving back cash.'
+AUTO_OPENED = 'Opened automatically with the first cash payment or refund.'
+ONE_OPEN_SHIFT = 'shifts_one_open_per_cashier_branch_uq'  # the constraint on cashier.Shift
 
 
-def open_shift(user, branch_id):
-    return Shift.objects.filter(opened_by=user, branch_id=branch_id, closed_at__isnull=True).first()
+def open_shift(user, branch_id, *, create=False):
+    """
+    The cashier's open shift at the branch; with create=True one is opened (float 0) if there is none.
+
+    Call inside the payment's transaction: the shift row stays locked until it commits, so a cash-up
+    (which locks the same row) either counts this payment or closes first, and then the payment goes
+    to a new shift. With create=True the result is never None.
+    """
+    mine = Shift.objects.select_for_update().filter(opened_by=user, branch_id=branch_id, closed_at__isnull=True)
+    shift = mine.first()
+    if shift is not None or not create:
+        return shift
+    for attempt in range(3):
+        try:
+            with transaction.atomic():
+                return Shift.objects.create(branch_id=branch_id, opened_by=user, opening_float=Decimal('0'),
+                                            notes=AUTO_OPENED)
+        except IntegrityError as error:
+            # only "one open shift per cashier per branch" is retried: another request of this cashier
+            # opened it at the same moment. Any other database error is raised as it is.
+            if getattr(getattr(error.__cause__, 'diag', None), 'constraint_name', None) != ONE_OPEN_SHIFT:
+                raise
+            shift = mine.first()  # use that one; if it is already closed again, open anew
+            if shift is not None:
+                return shift
+            if attempt == 2:
+                raise
 
 
+@transaction.atomic
 def record_payment(order, amount, method, user, *, kind=Payment.Kind.PAYMENT, reason=''):
-    shift = open_shift(user, order.branch_id)
-    if method == Order.PaymentMethod.CASH and shift is None:
-        raise serializers.ValidationError({'payment_method': NO_SHIFT})
+    shift = open_shift(user, order.branch_id, create=method == Order.PaymentMethod.CASH)
     payment = Payment.objects.create(order=order, kind=kind, amount=amount, method=method, reason=reason,
                                      shift=shift, received_by=user)
     order.paid_amount += amount if kind == Payment.Kind.PAYMENT else -amount
