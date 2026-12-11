@@ -28,6 +28,46 @@ class CashUpTests(OrderFixture):
         self.assertEqual(Shift.objects.count(), 1)  # the same shift
         self.assertEqual(Payment.objects.filter(method='cash', shift=shift).count(), 2)
 
+    def test_cash_shift_is_per_branch(self):
+        # an open shift at another branch is not used: the cash goes to a new shift at the order's branch
+        Shift.objects.all().delete()
+        other = Shift.objects.create(branch=self.shj, opened_by=self.cashier_user, opening_float=D('50'))
+        order = body(self.order(payment_method='cash', paid_amount='20'))
+        here = Shift.objects.get(branch=self.dxb)
+        self.assertEqual((here.opening_float, here.closed_at), (D('0'), None))
+        self.assertEqual(Payment.objects.get(order=order['id']).shift, here)
+        self.assertFalse(Payment.objects.filter(shift=other).exists())
+        closed = body(self.client.post('/api/shifts/close/', {'counted_cash': '20'}, format='json'))
+        self.assertEqual((closed['branch'], closed['expected_cash'], closed['difference']),
+                         (str(self.dxb.id), '20.00', '0.00'))
+        other.refresh_from_db()
+        self.assertIsNone(other.closed_at)  # untouched
+
+    def test_cash_after_cash_up_opens_a_new_shift(self):
+        # a closed shift never gets another payment
+        self.client.post('/api/shifts/close/', {'counted_cash': '100'}, format='json')
+        self.assertEqual(self.order(payment_method='cash', paid_amount='20').status_code, 201)
+        new = Shift.objects.get(closed_at__isnull=True)
+        self.assertEqual(Payment.objects.get().shift, new)
+        self.assertEqual((new.opening_float, Shift.objects.filter(closed_at__isnull=False).count()), (D('0'), 1))
+
+    def test_cash_refund_opens_a_shift_too(self):
+        # cash given back with no shift open: a shift opens (float 0), so the cash-up shows the cash that left
+        from orders.payments import AUTO_OPENED
+        from roles.models import UserRole
+        Shift.objects.all().delete()
+        order = body(self.order(payment_method='card', paid_amount='20'))
+        UserRole.objects.create(user=self.cashier_user, role=make_role('Refunds', ['payments.edit']), branch=self.dxb)
+        self.login(self.dxb)
+        refund = self.client.post(f"/api/orders/{order['id']}/refund/",
+                                  {'amount': '5', 'payment_method': 'cash', 'reason': 'Stain not removed'},
+                                  format='json')
+        self.assertEqual(refund.status_code, 200, refund.data)
+        self.assertEqual(Shift.objects.get().notes, AUTO_OPENED)
+        live = self.shift()
+        self.assertEqual((live['opening_float'], live['cash_refunded'], live['expected_cash']),
+                         ('0.00', '5.00', '-5.00'))
+
     def test_full_shift_and_cash_up(self):
         Shift.objects.all().delete()
         res = self.client.post('/api/shifts/open/', {'opening_float': '100'}, format='json')

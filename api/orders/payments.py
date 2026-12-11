@@ -21,23 +21,37 @@ from .models import Order, Payment
 PAID_NOW = {Order.PaymentMethod.CASH, Order.PaymentMethod.CARD, Order.PaymentMethod.BANK}
 MONEY = {'max_digits': 10, 'decimal_places': 2}
 
-NO_SHIFT = 'Open your cash shift (Cash-up page) before taking or giving back cash.'
-AUTO_OPENED = 'Opened automatically with the first cash payment.'
+AUTO_OPENED = 'Opened automatically with the first cash payment or refund.'
 
 
 def open_shift(user, branch_id, *, create=False):
-    """The cashier's open shift at the branch; with create=True one is opened (float 0) if there is none."""
-    shift = Shift.objects.filter(opened_by=user, branch_id=branch_id, closed_at__isnull=True).first()
-    if shift is None and create:
+    """
+    The cashier's open shift at the branch; with create=True one is opened (float 0) if there is none.
+
+    Call inside the payment's transaction: the shift row stays locked until it commits, so a cash-up
+    (which locks the same row) either counts this payment or closes first, and then the payment goes
+    to a new shift. With create=True the result is never None.
+    """
+    mine = Shift.objects.select_for_update().filter(opened_by=user, branch_id=branch_id, closed_at__isnull=True)
+    shift = mine.first()
+    if shift is not None or not create:
+        return shift
+    for attempt in range(3):
         try:
             with transaction.atomic():
-                shift = Shift.objects.create(branch_id=branch_id, opened_by=user, opening_float=Decimal('0'),
-                                             notes=AUTO_OPENED)
-        except IntegrityError:  # opened at the same moment by another request: use that one
-            shift = Shift.objects.filter(opened_by=user, branch_id=branch_id, closed_at__isnull=True).first()
-    return shift
+                return Shift.objects.create(branch_id=branch_id, opened_by=user, opening_float=Decimal('0'),
+                                            notes=AUTO_OPENED)
+        except IntegrityError:
+            # only "one open shift per cashier per branch" is expected here: another request of this
+            # cashier opened it at the same moment. Use that one; if it is already closed again, open anew.
+            shift = mine.first()
+            if shift is not None:
+                return shift
+            if attempt == 2:
+                raise  # not that case after all: do not hide it
 
 
+@transaction.atomic
 def record_payment(order, amount, method, user, *, kind=Payment.Kind.PAYMENT, reason=''):
     shift = open_shift(user, order.branch_id, create=method == Order.PaymentMethod.CASH)
     payment = Payment.objects.create(order=order, kind=kind, amount=amount, method=method, reason=reason,
