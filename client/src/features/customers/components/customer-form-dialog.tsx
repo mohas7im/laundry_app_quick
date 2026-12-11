@@ -18,11 +18,18 @@ import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/errors"
 import { useRecords } from "@/lib/use-records"
+import { changedFields } from "../lib/changed-fields"
 import { createCustomer, getCustomerOptions, updateCustomer } from "../services/customer.service"
-import type { Customer, CustomerOptions, CustomerRequest } from "../types"
+import type { Customer, CustomerOptions, CustomerRequest, CustomerType } from "../types"
+
+const customerTypes: { value: CustomerType; label: string }[] = [
+  { value: "individual", label: "Individual" },
+  { value: "company", label: "Company" },
+]
 
 const empty: CustomerRequest = {
   name: "",
+  customer_type: "individual",
   phone: "",
   email: "",
   address: "",
@@ -30,6 +37,15 @@ const empty: CustomerRequest = {
   preferences: {},
   price_list: null,
   discount_percent: "0",
+}
+
+/** A saved customer as the form holds it (also what an edit is compared with when saving). */
+function formValues(customer: Customer): CustomerRequest {
+  const { name, customer_type, phone, email, address, notes, preferences, price_list, discount_percent } = customer
+  return {
+    name, customer_type, phone, email, address, notes, preferences, price_list,
+    discount_percent: String(Number(discount_percent)),
+  }
 }
 
 type Props = {
@@ -70,12 +86,21 @@ function CustomerForm({
   const [saving, setSaving] = useState(false)
   // price lists and preference questions
   const options = useRecords(getCustomerOptions, null as CustomerOptions | null)
-  const [values, setValues] = useState<CustomerRequest>(() => {
-    if (!customer) return empty
-    const { name, phone, email, address, notes, preferences, price_list, discount_percent } = customer
-    return { name, phone, email, address, notes, preferences, price_list, discount_percent: String(Number(discount_percent)) }
-  })
+  // What the form opened with, kept for as long as this dialog is open: an edit is compared with
+  // this, never with a `customer` prop that may have been refreshed since.
+  const [opened] = useState<CustomerRequest | null>(() => (customer ? formValues(customer) : null))
+  const [values, setValues] = useState<CustomerRequest>(opened ?? empty)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // Free when adding a customer; on an edit only the owner or a supervisor may change the type.
+  // Locked until the server has said yes (it decides again when saving). The note under the
+  // select says why it is locked: still checking, could not check, or not allowed.
+  const typeLocked = Boolean(customer) && !options.data?.can_change_type
+  const typeCheckFailed = typeLocked && !options.loading && Boolean(options.error)
+  const typeHint = !typeLocked || typeCheckFailed
+    ? undefined
+    : options.loading
+      ? "Checking if you can change this…"
+      : "Only the owner or a supervisor can change this."
 
   const set = <K extends keyof CustomerRequest>(key: K, value: CustomerRequest[K]) =>
     setValues((v) => ({ ...v, [key]: value }))
@@ -87,7 +112,14 @@ function CustomerForm({
     setErrors({})
     try {
       const payload = { ...values, discount_percent: values.discount_percent.trim() || "0" }
-      const saved = customer ? await updateCustomer(customer.id, payload) : await createCustomer(payload)
+      // An edit sends (PATCH) only the fields changed in this form: saving one field must not put
+      // back an old discount, price list or type that someone else changed after it was opened.
+      const changes = opened ? changedFields(opened, payload) : payload
+      if (opened && !Object.keys(changes).length) {
+        onDone() // nothing was changed: nothing to save
+        return
+      }
+      const saved = customer && opened ? await updateCustomer(customer.id, changes) : await createCustomer(payload)
       toast.success(customer ? "Customer updated" : "Customer added")
       onSaved?.(saved)
       onDone()
@@ -128,6 +160,26 @@ function CustomerForm({
           )}
         </FormField>
       </div>
+
+      <FormField label="Customer type" hint={typeHint}
+        error={errors.customer_type || (typeCheckFailed ? "Could not check if you can change this." : undefined)}>
+        {(f) => (
+          <SelectField
+            id={f.id}
+            aria-invalid={f["aria-invalid"]}
+            className="sm:w-1/2"
+            disabled={typeLocked}
+            value={values.customer_type}
+            options={customerTypes}
+            onValueChange={(v) => set("customer_type", v === "company" ? "company" : "individual")}
+          />
+        )}
+      </FormField>
+      {typeCheckFailed && (
+        <Button type="button" variant="outline" className="justify-self-start" onClick={options.retry}>
+          Try again
+        </Button>
+      )}
 
       <FormField label="Email" error={errors.email}>
         {(f) => <Input {...f} type="email" value={values.email} onChange={(e) => set("email", e.target.value)} />}

@@ -9,6 +9,7 @@ from common.drf import ResultViewSetMixin
 from common.results import BaseResult
 from .models import Customer
 from .preferences import preference_lists
+from .rules import can_change_type
 from .serializers import CustomerSerializer
 
 
@@ -37,5 +38,7 @@ class CustomerViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
             'price_lists': [{'id': str(p.id), 'name': p.name, 'is_default': p.is_default}
                             for p in PriceList.objects.filter(is_active=True)],
             'preferences': preference_lists(),
+            # may this user change an existing customer's type? (the server checks again on save)
+            'can_change_type': can_change_type(request),
         }
         return BaseResult.ok(data, 'Customer options retrieved successfully.').to_response()

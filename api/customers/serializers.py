@@ -1,13 +1,15 @@
 import re
 from decimal import Decimal
 
-from rest_framework import serializers
+from django.db import transaction
+from rest_framework import exceptions, serializers
 
 from catalogue.models import PriceList
 from masters.models import CommonMaster
 from masters.registry import PREFERENCE_TYPES
 from .models import Customer
 from .preferences import preferences_text
+from .rules import can_change_type
 
 
 def normalize_phone(value):
@@ -31,7 +33,7 @@ class CustomerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Customer
-        fields = ['id', 'name', 'phone', 'email', 'address', 'notes', 'preferences', 'preferences_text',
+        fields = ['id', 'name', 'customer_type', 'phone', 'email', 'address', 'notes', 'preferences', 'preferences_text',
                   'price_list', 'price_list_name', 'discount_percent', 'branch', 'branch_name', 'balance',
                   'created_at', 'updated_at']
         # branch: set from the active branch on create, never changed
@@ -39,11 +41,39 @@ class CustomerSerializer(serializers.ModelSerializer):
         # the model's unique check would run on the raw input; validate_phone checks the normalised number
         extra_kwargs = {
             'name': {'error_messages': {'blank': "Enter the customer's name.", 'required': "Enter the customer's name."}},
+            'customer_type': {'error_messages': {'invalid_choice': 'Choose Individual or Company.'}},
             'phone': {
                 'validators': [],
                 'error_messages': {'blank': 'Enter a phone number.', 'required': 'Enter a phone number.'},
             },
         }
+
+    def update(self, instance, validated_data):
+        """
+        Write only the fields that were sent. Two people editing different fields of one
+        customer at the same moment then both keep their change (the default writes every
+        column back, so the slower save would undo the other one).
+        """
+        changes = dict(validated_data)
+        with transaction.atomic():
+            # Customer type: free when adding; changing it later is for the owner or a supervisor
+            # (rules.py). Compared with the row as it is NOW, locked until this save is done: a
+            # copy read a moment ago may be out of date, and an old type must never be written back.
+            saved_type = (Customer.objects.select_for_update().filter(pk=instance.pk)
+                          .values_list('customer_type', flat=True).first())
+            if saved_type is None:  # deleted by someone else since this request read it
+                raise exceptions.NotFound('This customer no longer exists.')
+            if changes.get('customer_type', saved_type) == saved_type:
+                changes.pop('customer_type', None)  # not a change: leave the column alone
+            elif not can_change_type(self.context.get('request')):
+                raise exceptions.PermissionDenied('Only the owner or a supervisor can change the customer type.')
+            for field, value in changes.items():
+                setattr(instance, field, value)
+            instance.save(update_fields=[*changes, 'updated_at'])
+            # answer with what is saved now, the other person's change included; read while the
+            # row is still locked, so it cannot be deleted in between
+            instance.refresh_from_db()
+        return instance
 
     def validate_name(self, value):
         value = value.strip()
