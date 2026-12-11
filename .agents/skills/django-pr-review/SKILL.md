@@ -13,7 +13,7 @@ Review only. Do not change files.
 
 1. **Permissions and scoping** - every DRF view/viewset sets explicit permission classes and scopes its queryset to the user's branch and role. Ask: could a user of another branch read or change this? A view with no branch data (login, health) still sets its permissions explicitly.
 2. **Migrations** - reversible and safe for a live table (add nullable or `db_default`, backfill, then constrain). No edits to applied migrations. A data change that cannot be reversed needs the owner's approval and a written recovery plan in the PR.
-3. **Money** - money and payment amounts are computed server-side (`orders/pricing.py`, Decimal). Client values are never trusted: prices, discounts, VAT and totals from the client are ignored, and an amount received (for example a part payment) is validated on the server against the payment rules.
+3. **Money** - money and payment amounts are computed server-side (`orders/pricing.py`, Decimal). Client values are never trusted: prices, VAT and totals from the client are ignored; a discount request or an amount received (for example a part payment) is validated on the server (permission, limit, reason where required) before pricing applies it.
 
 ## Then check
 

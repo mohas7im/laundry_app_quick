@@ -58,8 +58,9 @@ jobs:
         run: pip-audit --strict -r requirements.txt
       - name: Static security scan (bandit, high severity and high confidence only)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # --ini /dev/null: do not load a .bandit file from the checkout, so a PR cannot change what is scanned.
         run: >-
-          bandit -r . --severity-level high --confidence-level high
+          bandit -r . --ini /dev/null --severity-level high --confidence-level high
           --exclude "*/migrations/*,*/tests.py,*/tests/*,*/test_*.py"
       - name: Django deployment check (report-only)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
