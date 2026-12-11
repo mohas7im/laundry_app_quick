@@ -15,7 +15,7 @@ from rest_framework.test import APIClient
 from roles.models import UserRole
 from . import audit, google
 from .models import AuditLog, OwnerGoogleEmail, User
-from .test_management import ADMIN_CODES, Base, make_role
+from .test_management import ADMIN_CODES, PASSWORD, Base, make_role
 from .tests import body
 
 ACCESS = settings.AUTH_COOKIE['ACCESS_NAME']
@@ -61,11 +61,18 @@ class GoogleSignInTests(Base):
         sent = self.start(client)
         return self.callback(claims or claims_for(), sent['state'], client)[0]
 
-    def assert_refused(self, res, reason):
+    def assert_refused(self, res, reason, logged=1, email=''):
+        """Sent back to the login page with no login cookies, and written to the audit log `logged` times."""
         self.assertEqual(res.status_code, 302)
         self.assertEqual(res['Location'], f'/login?google={reason}')
         self.assertNotIn(ACCESS, res.cookies)
         self.assertNotIn(REFRESH, res.cookies)
+        rows = AuditLog.objects.filter(action=audit.OWNER_SIGN_IN_REFUSED)
+        self.assertEqual([(row.actor, row.target) for row in rows], [(None, email)] * logged)
+        for row in rows:  # says why, and never holds what Google sent
+            self.assertTrue(row.detail)
+            self.assertNotIn('one-time-code', row.detail)
+            self.assertNotIn('raw-id-token', row.detail)
 
     def test_config_says_enabled(self):
         res = self.client.get('/api/auth/google/')
@@ -132,15 +139,14 @@ class GoogleSignInTests(Base):
 
     def test_email_not_on_the_list_is_refused(self):
         res = self.sign_in(claims_for(email='stranger@example.com'))
-        self.assert_refused(res, 'not_allowed')
+        self.assert_refused(res, 'not_allowed', email='stranger@example.com')
         self.assertFalse(User.objects.filter(email='stranger@example.com').exists())
-        self.assertEqual(actions('stranger@example.com'), [audit.OWNER_SIGN_IN_REFUSED])
         self.assertEqual(self.client.get('/api/auth/me/').status_code, 401)
 
     def test_unverified_email_is_refused_even_when_listed(self):
-        for verified in (False, None, 'true', 1):  # only a real `true` from Google counts
+        for attempt, verified in enumerate((False, None, 'true', 1), start=1):  # only a real `true` counts
             res = self.sign_in(claims_for(verified=verified), client=APIClient())
-            self.assert_refused(res, 'unverified')
+            self.assert_refused(res, 'unverified', logged=attempt, email=BOSS)
         self.assertFalse(User.objects.filter(email=BOSS).exists())
 
     def test_bad_state_is_refused_before_google_is_asked(self):
@@ -150,6 +156,7 @@ class GoogleSignInTests(Base):
         exchange.assert_not_called()
         verify.assert_not_called()
         self.assertFalse(User.objects.filter(email=BOSS).exists())
+        self.assertEqual(actions(), [audit.OWNER_SIGN_IN_REFUSED])  # nothing else happened, not even the first-use copy
 
     def test_callback_without_a_started_sign_in_is_refused(self):
         res, exchange, _ = self.callback(claims_for(), 'any-state', client=APIClient())
@@ -176,7 +183,7 @@ class GoogleSignInTests(Base):
         self.assert_refused(res, 'failed')
 
     def test_failed_exchange_or_token_check_is_refused(self):
-        for target in ('accounts.google.exchange_code', 'accounts.google.verify_id_token'):
+        for attempt, target in enumerate(('accounts.google.exchange_code', 'accounts.google.verify_id_token'), start=1):
             client = APIClient()
             sent = self.start(client)
             with mock.patch('accounts.google.exchange_code', return_value='raw-id-token'), \
@@ -184,28 +191,29 @@ class GoogleSignInTests(Base):
                     mock.patch(target, side_effect=google.GoogleSignInError('made-up failure')), \
                     self.assertLogs('accounts.google_views', level='WARNING'):
                 res = client.get(CALLBACK, {'code': 'one-time-code', 'state': sent['state']})
-            self.assert_refused(res, 'failed')
+            self.assert_refused(res, 'failed', logged=attempt)
         self.assertFalse(User.objects.filter(email=BOSS).exists())
 
     def test_listed_email_of_a_staff_account_is_not_made_owner(self):
         staff = self.make_user(email='cashier@example.com', roles=[(self.cashier, self.dxb)])
         OwnerGoogleEmail.objects.create(email=staff.email)
         res = self.sign_in(claims_for(email=staff.email))
-        self.assert_refused(res, 'account')
+        self.assert_refused(res, 'account', email=staff.email)
         self.assertFalse(UserRole.objects.filter(user=staff, role=self.owner_role).exists())
-        self.assertEqual(actions(staff.email), [audit.OWNER_SIGN_IN_REFUSED])
 
     def test_switched_off_owner_account_is_refused(self):
         self.sign_in()
         User.objects.filter(email=BOSS).update(is_active=False)
         res = self.sign_in(client=APIClient())
-        self.assert_refused(res, 'account')
+        self.assert_refused(res, 'account', email=BOSS)
         self.assertFalse(User.objects.get(email=BOSS).is_active)  # signing in never switches it back on
 
     def test_staff_password_login_still_works(self):
-        res = self.client.post('/api/auth/login/', {'email': self.owner.email, 'password': 'Str0ng-pass-123'},
-                               format='json')
+        staff = self.make_user(email='cashier@example.com', roles=[(self.cashier, self.dxb)])
+        res = self.client.post('/api/auth/login/', {'email': staff.email, 'password': PASSWORD}, format='json')
         self.assertEqual(res.status_code, 200)
+        self.assertFalse(body(res)['is_owner'])
+        self.assertEqual(actions(), [])  # password login is not part of this audit trail
 
 
 class GoogleNotConfiguredTests(Base):
@@ -281,14 +289,25 @@ class IdTokenCheckTests(SimpleTestCase):
 
 @override_settings(GOOGLE_OAUTH=GOOGLE, OWNER_GOOGLE_EMAILS=[BOSS])
 class OwnerEmailListTests(Base):
-    def google_owner(self, email=BOSS):
-        """An owner account as the first Google sign-in makes it, with its own logged-in client."""
-        client = APIClient()
+    def google_sign_in(self, client, email=BOSS):
+        """One whole Google sign-in for `email`; returns the callback's answer."""
         sent = {k: v[0] for k, v in parse_qs(urlparse(client.get(START)['Location']).query).items()}
         with mock.patch('accounts.google.exchange_code', return_value='raw-id-token'), \
                 mock.patch('accounts.google.verify_id_token', return_value=claims_for(email=email)):
-            self.assertEqual(client.get(CALLBACK, {'code': 'c', 'state': sent['state']})['Location'], '/')
+            return client.get(CALLBACK, {'code': 'c', 'state': sent['state']})
+
+    def google_owner(self, email=BOSS):
+        """An owner account as the first Google sign-in makes it, with its own logged-in client."""
+        client = APIClient()
+        self.assertEqual(self.google_sign_in(client, email)['Location'], '/')
         return User.objects.get(email=email), client
+
+    def add(self, email):
+        """The owner puts an email on the list."""
+        self.as_owner()
+        res = self.client.post(EMAILS, {'email': email}, format='json')
+        self.assertEqual(res.status_code, 201)
+        return body(res)
 
     def entry(self, email):
         return OwnerGoogleEmail.objects.get(email=email)
@@ -318,8 +337,7 @@ class OwnerEmailListTests(Base):
         self.assertIsNotNone(row.created_at)
 
     def test_add_rejects_duplicates_and_bad_emails(self):
-        self.as_owner()
-        self.client.get(EMAILS)  # the settings list is there
+        self.as_owner()  # the very first call is an add: the settings list is copied in before it is checked
         for email, code in ((BOSS.upper(), 'DUPLICATE'), ('not-an-email', 'VALIDATION_ERROR'), ('', 'REQUIRED')):
             res = self.client.post(EMAILS, {'email': email}, format='json')
             self.assertEqual(res.status_code, 400)
@@ -367,32 +385,67 @@ class OwnerEmailListTests(Base):
             again = their_client.get(CALLBACK, {'code': 'c', 'state': sent['state']})
         self.assertEqual(again['Location'], '/login?google=not_allowed')
 
-    def test_adding_the_email_back_switches_the_account_on_again(self):
-        account, _ = self.google_owner()
+    def test_adding_the_email_back_does_not_switch_the_account_on(self):
+        account, their_client = self.google_owner()
         self.as_owner()
         self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/')
-        self.assertEqual(self.client.post(EMAILS, {'email': BOSS}, format='json').status_code, 201)
+        res = self.client.post(EMAILS, {'email': BOSS}, format='json')
+        self.assertEqual(res.status_code, 201)
+        self.assertTrue(body(res)['account_off'])
+        self.assertEqual([(row['email'], row['account_off']) for row in body(self.client.get(EMAILS))], [(BOSS, True)])
         account.refresh_from_db()
-        self.assertTrue(account.is_active)
-        _, client = self.google_owner()
-        self.assertEqual(client.get('/api/auth/me/').status_code, 200)
+        self.assertFalse(account.is_active)
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)  # the old access token stays dead
+        self.assertEqual(self.google_sign_in(APIClient())['Location'], '/login?google=account')
 
-    def test_removing_a_password_owners_email_keeps_the_account(self):
-        self.as_owner()
-        second = User.objects.create_user(email='partner@example.com', password='Str0ng-pass-123', full_name='Partner')
+        # an owner switches the account on (Users page); only then does Google let them in again
+        self.assertEqual(self.client.patch(f'/api/users/{account.id}/', {'is_active': True}, format='json').status_code, 200)
+        self.assertEqual(self.google_sign_in(APIClient())['Location'], '/')
+        self.assertFalse(body(self.client.get(EMAILS))[0]['account_off'])
+
+    def test_account_switched_off_on_the_users_page_stays_off_when_its_email_is_added(self):
+        self.add('partner@example.com')
+        account, _ = self.google_owner('partner@example.com')
+        self.client.patch(f'/api/users/{account.id}/', {'is_active': False}, format='json')  # nothing to do with the list
+        self.client.delete(f'{EMAILS}{self.entry(account.email).id}/')
+        self.add(account.email)
+        account.refresh_from_db()
+        self.assertFalse(account.is_active)
+
+    def test_removing_a_password_owners_email_ends_sessions_but_keeps_the_account(self):
+        second = User.objects.create_user(email='partner@example.com', password=PASSWORD, full_name='Partner')
         UserRole.objects.create(user=second, role=self.owner_role)
-        self.client.post(EMAILS, {'email': second.email}, format='json')
+        self.add(second.email)
+        _, their_client = self.google_owner(second.email)
         self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(second.email).id}/').status_code, 200)
         second.refresh_from_db()
         self.assertTrue(second.is_active)  # still has the password login
+        self.assertEqual(their_client.post('/api/auth/refresh/').status_code, 401)
 
-    def test_adding_an_email_never_switches_on_a_staff_or_password_account(self):
+    def test_listing_then_removing_a_staff_email_leaves_the_staff_account_alone(self):
+        staff = self.make_user(email='cashier@example.com', roles=[(self.cashier, self.dxb)])
+        staff_client = APIClient()
+        staff_client.post('/api/auth/login/', {'email': staff.email, 'password': PASSWORD}, format='json')
+        self.add(staff.email)  # a mistake: this address could never sign in with Google
+        self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(staff.email).id}/').status_code, 200)
+        staff.refresh_from_db()
+        self.assertTrue(staff.is_active)
+        self.assertEqual(staff_client.post('/api/auth/refresh/').status_code, 200)  # still logged in
+
+    def test_adding_an_email_never_switches_on_a_staff_account(self):
         staff = self.make_user(email='old-staff@example.com', roles=[(self.cashier, self.dxb)])
         User.objects.filter(pk=staff.pk).update(is_active=False)
-        self.as_owner()
-        self.assertEqual(self.client.post(EMAILS, {'email': staff.email}, format='json').status_code, 201)
+        self.add(staff.email)
         staff.refresh_from_db()
         self.assertFalse(staff.is_active)
+
+    @override_settings(OWNER_GOOGLE_EMAILS=[])
+    def test_a_list_started_by_hand_is_not_filled_from_the_settings_later(self):
+        self.add('salman@example.com')
+        with override_settings(OWNER_GOOGLE_EMAILS=[BOSS]):
+            self.assertEqual([row['email'] for row in body(self.client.get(EMAILS))], ['salman@example.com'])
+            self.assertEqual(self.google_sign_in(APIClient())['Location'], '/login?google=not_allowed')
+        self.assertFalse(AuditLog.objects.filter(action=audit.OWNER_EMAIL_SEEDED).exists())
 
     def test_owner_cannot_remove_the_account_they_are_signed_in_with(self):
         account, client = self.google_owner()

@@ -28,11 +28,12 @@ Use a Google account the business controls and will keep (not a personal account
    - **Application type**: Web application. **Name**: `Laundry app`.
    - **Authorised JavaScript origins**: leave empty (the sign-in runs on our server).
    - **Authorised redirect URIs**: add one line per site, exactly like this (https, the trailing slash matters):
-     - `https://test.comfortlaundry.com/api/auth/google/callback/`
-     - `https://app.comfortlaundry.com/api/auth/google/callback/`
-     - `https://<current-name>.trycloudflare.com/api/auth/google/callback/` for the temporary test address.
-       Google allows no wildcards, and a quick-tunnel address changes when the tunnel restarts:
-       update this line (and the env var below) each time, and delete it when the fixed addresses are live.
+     - `https://test.comfortlaundry.com/api/auth/google/callback/` (the test site, permanent address)
+     - `https://app.comfortlaundry.com/api/auth/google/callback/` (the live app)
+     - Only if a copy still runs on a temporary Cloudflare address:
+       `https://<current-name>.trycloudflare.com/api/auth/google/callback/`.
+       Google allows no wildcards, and a quick-tunnel address changes when the tunnel restarts, so this line
+       (and that server's env var below) must be updated each time. Delete it once that copy is gone.
 5. Press **Create**. Copy the **Client ID** and the **Client secret** straight into your password manager.
    The secret is shown in full only now. Never put it in Git, chat or email.
 
@@ -47,9 +48,14 @@ GOOGLE_OAUTH_REDIRECT_URI=https://<this site's own address>/api/auth/google/call
 OWNER_GOOGLE_EMAILS=<the owner's Google address>
 ```
 
-- `GOOGLE_OAUTH_REDIRECT_URI` is different on each server and must be one of the lines from step 4, letter for letter.
+- `GOOGLE_OAUTH_REDIRECT_URI` is different on each server and must be one of the lines from step 4, letter for letter:
+  `https://test.comfortlaundry.com/api/auth/google/callback/` on the test site,
+  `https://app.comfortlaundry.com/api/auth/google/callback/` on the live app.
 - `OWNER_GOOGLE_EMAILS` takes several addresses separated by commas. It is read **once**, the first time someone
   uses Google sign-in or opens Owner access. Later changes to this line do nothing; use the Owner access page.
+  (It is also ignored if an owner has already added an address on that page before this line was set.)
+- The test site's database is refreshed from the live backup every night, so its owner list follows the live one
+  after the first refresh.
 - If any of the first three is missing, Google sign-in stays switched off (the button is hidden and the
   sign-in addresses answer "503 not set up"). The app runs normally.
 
@@ -76,9 +82,15 @@ Then, as for every update of this app:
 | Back on the login page: "not on the owner list" | The address is not in the list | Owner access page (or `OWNER_GOOGLE_EMAILS` before first use) |
 | Back on the login page: "did not finish" | Cancelled, took over 10 minutes, or the server could not reach Google | Try again; then look at the api log for "Google sign-in failed" |
 | Back on the login page: "belongs to a staff account" | A staff user already has this email | Use another Google address, or change the staff user's email |
+| Back on the login page: "... an account that is switched off" | The email was taken off the list earlier (that switches a Google-only account off), or the user was switched off on the Users page | An owner opens Users, edits that user and switches it on. Putting the email back on the list does not do this by itself |
 
-To switch it off: remove the three `GOOGLE_OAUTH_*` lines and restart. Owner accounts made by Google sign-in have
-no password, so make sure another owner can still log in first.
+**Rollback is switching it off**: remove the three `GOOGLE_OAUTH_*` lines and restart. Nothing is deleted; the owner
+list and the audit log stay in the database. Owner accounts made by Google sign-in have no password, so make sure
+another owner can still log in first.
+Do **not** reverse the database migration (`migrate accounts 0002`) as a rollback: it drops `owner_google_emails`
+and `audit_log` with their history. If the tables must ever go, first export both
+(`pg_dump -Fc -t owner_google_emails -t audit_log`), check the file with `pg_restore --list`, and keep it with the
+backups; `pg_restore --data-only -d <database> <file>` puts the rows back after `migrate accounts 0003`.
 To rotate the secret: Clients page > the client > add a new secret, put it in the env files, restart, delete the old one.
 
 ## How it works (short)
