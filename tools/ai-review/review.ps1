@@ -61,18 +61,15 @@ if (-not $checklist -or -not $standards) { Fail "Review rules not found on $base
 # The last ChatGPT review on this PR (if any), so the reviewer checks earlier findings first instead of starting over.
 # Only comments posted by the account this script posts as count (anyone else could fake the heading),
 # only reviews of an OLDER commit, newest first, all pages.
-$prevReview = "(none: this is the first review of this PR)"
+. (Join-Path $PSScriptRoot "previous-review.ps1")
 $me = (gh api user --jq .login 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $me) { Fail "Cannot read the GitHub account name; not reviewing without the previous-review check." }
 $prevJson = gh api --paginate "repos/$Repo/issues/$Pr/comments?per_page=100" --jq '.[] | {login: .user.login, at: .created_at, body: .body}' 2>$null
-if ($LASTEXITCODE -eq 0 -and $prevJson -and $me) {
-  $prev = @($prevJson | ForEach-Object { $_ | ConvertFrom-Json } |
-    Where-Object { $_.login -eq $me.Trim() -and $_.body -match '^### ChatGPT review' -and $_.body -notmatch [regex]::Escape($sha) } |
-    Sort-Object { [datetime]$_.at }) | Select-Object -Last 1
-  if ($prev) {
-    $prevReview = $prev.body
-    if ($prevReview.Length -gt 8000) { $prevReview = $prevReview.Substring(0, 8000) + "`n[cut]" }
-  }
-}
+if ($LASTEXITCODE -ne 0) { Fail "Cannot read the PR comments; not reviewing without the previous-review check." }
+$comments = @($prevJson | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+$prevReview = Select-PreviousReview -Comments $comments -Me $me.Trim() -Sha $sha
+if (-not $prevReview) { $prevReview = "(none: this is the first review of this PR)" }
+elseif ($prevReview.Length -gt 8000) { $prevReview = $prevReview.Substring(0, 8000) + "`n[cut]" }
 
 $prompt = @"
 You are the REVIEWER on a two-model team. Another model wrote this PR. Review it independently and strictly.
