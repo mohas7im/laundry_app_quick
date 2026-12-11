@@ -86,8 +86,15 @@ function CustomerForm({
   })
   const [errors, setErrors] = useState<Record<string, string>>({})
   // Free when adding a customer; on an edit only the owner or a supervisor may change the type.
-  // Locked until the options have loaded. The server decides again when saving.
+  // Locked until the server has said yes (it decides again when saving). The note under the
+  // select says why it is locked: still checking, could not check, or not allowed.
   const typeLocked = Boolean(customer) && !options.data?.can_change_type
+  const typeCheckFailed = typeLocked && !options.loading && Boolean(options.error)
+  const typeHint = !typeLocked || typeCheckFailed
+    ? undefined
+    : options.loading
+      ? "Checking if you can change this…"
+      : "Only the owner or a supervisor can change this."
 
   const set = <K extends keyof CustomerRequest>(key: K, value: CustomerRequest[K]) =>
     setValues((v) => ({ ...v, [key]: value }))
@@ -146,8 +153,8 @@ function CustomerForm({
         </FormField>
       </div>
 
-      <FormField label="Customer type" error={errors.customer_type}
-        hint={typeLocked ? "Only the owner or a supervisor can change this." : undefined}>
+      <FormField label="Customer type" hint={typeHint}
+        error={errors.customer_type || (typeCheckFailed ? "Could not check if you can change this." : undefined)}>
         {(f) => (
           <SelectField
             id={f.id}
@@ -160,6 +167,11 @@ function CustomerForm({
           />
         )}
       </FormField>
+      {typeCheckFailed && (
+        <Button type="button" variant="outline" className="justify-self-start" onClick={options.retry}>
+          Try again
+        </Button>
+      )}
 
       <FormField label="Email" error={errors.email}>
         {(f) => <Input {...f} type="email" value={values.email} onChange={(e) => set("email", e.target.value)} />}

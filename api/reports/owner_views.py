@@ -105,7 +105,7 @@ class OwnerSummaryView(OwnerReportView):
         return {
             'date': today.isoformat(),
             **oq.summary(branch_id, now),
-            'last_30_days': oq.daily_sales(branch_id, today - timedelta(days=29), today),
+            'last_30_days': oq.daily_sales(branch_id, today - timedelta(days=29), today, before=now),
             'range': _range(request, branch_id),
         }
 

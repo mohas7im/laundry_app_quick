@@ -1,6 +1,7 @@
 import re
 from decimal import Decimal
 
+from django.db import transaction
 from rest_framework import exceptions, serializers
 
 from catalogue.models import PriceList
@@ -53,18 +54,21 @@ class CustomerSerializer(serializers.ModelSerializer):
         customer at the same moment then both keep their change (the default writes every
         column back, so the slower save would undo the other one).
         """
-        for field, value in validated_data.items():
-            setattr(instance, field, value)
-        instance.save(update_fields=[*validated_data, 'updated_at'])
+        changes = dict(validated_data)
+        with transaction.atomic():
+            # Customer type: free when adding; changing it later is for the owner or a supervisor
+            # (rules.py). Compared with the row as it is NOW, locked until this save is done: a
+            # copy read a moment ago may be out of date, and an old type must never be written back.
+            saved_type = Customer.objects.select_for_update().values_list('customer_type', flat=True).get(pk=instance.pk)
+            if changes.get('customer_type', saved_type) == saved_type:
+                changes.pop('customer_type', None)  # not a change: leave the column alone
+            elif not can_change_type(self.context.get('request')):
+                raise exceptions.PermissionDenied('Only the owner or a supervisor can change the customer type.')
+            for field, value in changes.items():
+                setattr(instance, field, value)
+            instance.save(update_fields=[*changes, 'updated_at'])
         instance.refresh_from_db()  # answer with what is saved now, the other person's change included
         return instance
-
-    def validate_customer_type(self, value):
-        """Free when adding a customer; changing it later is for the owner or a supervisor (rules.py)."""
-        changed = self.instance is not None and value != self.instance.customer_type
-        if changed and not can_change_type(self.context.get('request')):
-            raise exceptions.PermissionDenied('Only the owner or a supervisor can change the customer type.')
-        return value
 
     def validate_name(self, value):
         value = value.strip()

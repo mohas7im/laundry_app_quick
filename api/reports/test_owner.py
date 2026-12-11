@@ -103,6 +103,8 @@ class OwnerReportTests(Base):
     def test_summary(self):
         self.order('100.00', at(12, 9, 0, 0))                             # midnight: the first moment of today
         self.order('50.50', at(12, 9, 9), self.acme)
+        self.order('7.77', at(12, 9, 10, 0, 0))                           # at "now" itself: for the next report;
+        #                                                                   left out of today AND of the 30 days alike
         self.order('30.02', at(12, 8, 23, 59, 59))                        # a second before midnight: yesterday
         self.order('999.00', at(12, 9, 8), status='cancelled')            # never counted
         self.order('20.00', at(12, 6, 0, 0), self.acme, branch=self.shj)  # Sunday: this week begins
@@ -331,14 +333,14 @@ class SnapshotTests(TransactionTestCase):
             subtotal=Decimal('100.00'), total=Decimal('100.00'), vat_amount=Decimal('0'))
         read_daily_sales = owner_queries.daily_sales
 
-        def someone_cancels_the_order_first(*args):
+        def someone_cancels_the_order_first(*args, **kwargs):
             other = connections.create_connection('default')  # a second session; it commits at once
             try:
                 with other.cursor() as cursor:
                     cursor.execute('UPDATE orders SET status = %s WHERE id = %s', ['cancelled', order.id])
             finally:
                 other.close()
-            return read_daily_sales(*args)
+            return read_daily_sales(*args, **kwargs)
 
         client, today = APIClient(), timezone.localdate().isoformat()
         client.force_authenticate(owner)

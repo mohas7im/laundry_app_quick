@@ -1,7 +1,9 @@
 import uuid
 from decimal import Decimal
+from types import SimpleNamespace
 
 from django.db import connection
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.test_management import PASSWORD, Base, make_role
 from accounts.tests import body, error_fields
@@ -150,6 +152,35 @@ class CustomerApiTests(Base):
         self.assertEqual((hotel.notes, hotel.customer_type, hotel.discount_percent),
                          ('Invoice monthly', 'company', Decimal('10.00')))
         self.assertEqual(edit.data['customer_type'], 'company')          # and the answer shows what is saved
+
+    def test_an_out_of_date_copy_cannot_write_an_old_type_back(self):
+        hotel = Customer.objects.create(name='B Hotel', phone='+971500000002', branch=self.dxb, customer_type='company')
+        cashier = SimpleNamespace(auth={'is_owner': False, 'roles': ['Cashier']})
+        supervisor = SimpleNamespace(auth={'is_owner': False, 'roles': ['supervisor']})  # any letter case
+
+        stale = Customer.objects.get(pk=hotel.pk)                         # a cashier's edit reads "company"…
+        Customer.objects.filter(pk=hotel.pk).update(customer_type='individual')  # …a supervisor changes it meanwhile
+        edit = CustomerSerializer(stale, data={'customer_type': 'company', 'notes': 'Late'}, partial=True,
+                                  context={'request': cashier})
+        edit.is_valid(raise_exception=True)
+        with self.assertRaises(PermissionDenied):                         # against the row as it is NOW that is a change
+            edit.save()
+        hotel.refresh_from_db()
+        self.assertEqual((hotel.customer_type, hotel.notes), ('individual', ''))  # the supervisor's change stands
+
+        stale = Customer.objects.get(pk=hotel.pk)                         # reads "individual"…
+        Customer.objects.filter(pk=hotel.pk).update(customer_type='company')     # …someone already made it a company
+        edit = CustomerSerializer(stale, data={'customer_type': 'individual', 'notes': 'Late'}, partial=True,
+                                  context={'request': cashier})
+        edit.is_valid(raise_exception=True)
+        with self.assertRaises(PermissionDenied):                         # "unchanged" on the old copy, a change now
+            edit.save()
+        edit = CustomerSerializer(stale, data={'customer_type': 'individual'}, partial=True,
+                                  context={'request': supervisor})
+        edit.is_valid(raise_exception=True)
+        edit.save()                                                       # a supervisor may
+        hotel.refresh_from_db()
+        self.assertEqual((hotel.customer_type, hotel.notes), ('individual', ''))
 
     def test_database_fills_in_the_type_for_a_server_on_the_previous_version(self):
         # what an insert from the previous version looks like: it does not know the new column

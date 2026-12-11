@@ -92,9 +92,16 @@ def summary(branch_id, now: datetime) -> dict:
             for name, (current, previous) in compared_periods(now).items()}
 
 
-def daily_sales(branch_id, first: date, last: date) -> list:
-    """Sales and orders of each shop day first..last, days without orders included."""
-    rows = (_taken(branch_id, first, last).annotate(day=TruncDate('created_at')).values('day')
+def daily_sales(branch_id, first: date, last: date, before: datetime | None = None) -> list:
+    """
+    Sales and orders of each shop day first..last, days without orders included.
+    `before`: leave out orders taken at or after this moment, so that today's entry in the
+    summary stops at the same instant as its "today so far" figure.
+    """
+    orders = _taken(branch_id, first, last)
+    if before is not None:
+        orders = orders.filter(created_at__lt=before)
+    rows = (orders.annotate(day=TruncDate('created_at')).values('day')
             .annotate(sales=Sum('total'), orders=Count('id')).order_by('day'))
     by_day = {row['day']: row for row in rows}
     days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
