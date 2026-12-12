@@ -1,16 +1,8 @@
-// shadcn "login-02" block form, wired to our auth. Components are used with their
-// default Nova styles — no size/colour overrides.
+// Email + password form for the animated login page (styles in ../login.css).
 import { useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertCircleIcon, EyeIcon, EyeOffIcon } from "lucide-react"
-import { cn } from "cn"
+import { AlertCircleIcon, ArrowRightIcon, EyeIcon, EyeOffIcon, LockIcon, MailIcon } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
-import { Spinner } from "@/components/ui/spinner"
 import { getApiErrorMessage } from "@/lib/api/errors"
 import { useAuth } from "@/lib/auth/use-auth"
 
@@ -39,7 +31,7 @@ function googleSignInError(reason: string | null): string | null {
   }
 }
 
-export function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
+export function LoginForm(props: React.ComponentProps<"form">) {
   const { login } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -80,36 +72,28 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"form">)
   }
 
   return (
-    <form
-      className={cn("flex flex-col gap-6", className)}
-      onSubmit={handleSubmit}
-      noValidate
-      aria-busy={pending}
-      {...props}
-    >
+    <form className="lg-form" onSubmit={handleSubmit} noValidate aria-busy={pending} {...props}>
       {/* disabled while logging in: no edits or second submit mid-request */}
-      <FieldSet disabled={pending}>
-        <FieldGroup>
-          <h1 className="text-center text-2xl font-semibold">Log in</h1>
+      <fieldset className="lg-fieldset" disabled={pending}>
+        {expired && !error && (
+          <div className="lg-alert lg-alert-info" role="status">
+            <AlertCircleIcon aria-hidden="true" />
+            <span>Your session expired. Log in again to continue.</span>
+          </div>
+        )}
+        {error && (
+          <div className="lg-alert" role="alert">
+            <AlertCircleIcon aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
 
-          {expired && !error && (
-            <Alert>
-              <AlertCircleIcon />
-              <AlertDescription>Your session expired. Log in again to continue.</AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-
-          <Field>
-            <FieldLabel htmlFor="email">Email</FieldLabel>
-            <Input
+        <div className="lg-field">
+          <label htmlFor="email">Email address</label>
+          <div className="lg-input-wrap">
+            <MailIcon className="lg-icon" aria-hidden="true" />
+            <input
               id="email"
-              size="lg"
               type="email"
               inputMode="email"
               autoComplete="username"
@@ -119,41 +103,40 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"form">)
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-          </Field>
+          </div>
+        </div>
 
-          <Field>
-            <FieldLabel htmlFor="password">Password</FieldLabel>
-            <InputGroup size="lg">
-              <InputGroupInput
-                id="password"
-                type={showPassword ? "text" : "password"}
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-sm"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-          </Field>
+        <div className="lg-field">
+          <label htmlFor="password">Password</label>
+          <div className="lg-input-wrap">
+            <LockIcon className="lg-icon" aria-hidden="true" />
+            <input
+              id="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="lg-eye"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((v) => !v)}
+            >
+              {showPassword ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
 
-          <Field>
-            <Button type="submit" size="xl">
-              {pending && <Spinner data-icon="inline-start" />}
-              Log in
-            </Button>
-            <FieldDescription className="text-center">Forgot your password? Contact your administrator.</FieldDescription>
-          </Field>
-        </FieldGroup>
-      </FieldSet>
+        <button type="submit" className="lg-submit">
+          {pending ? <span className="lg-spinner" aria-hidden="true" /> : null}
+          Log in
+          {!pending && <ArrowRightIcon aria-hidden="true" />}
+        </button>
+      </fieldset>
     </form>
   )
 }
