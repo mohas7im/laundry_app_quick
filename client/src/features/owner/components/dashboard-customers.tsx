@@ -109,19 +109,16 @@ export function Aging({ receivables, hero = false }: { receivables: Dashboard["r
   </>
 }
 
-function CollectionGroup({ group, collection }: { group: "company" | "individual"; collection: Dashboard["collections"]["company"] }) {
-  const [open, setOpen] = useState(false)
-  const title = group === "company" ? "Companies" : "Individuals"
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger render={<button type="button" className="collection-group" />}>
-      <b className="num">{amount(collection.amount)}</b><span>{title} · {plural(collection.bills, "bill")}</span>
-    </DialogTrigger>
-    {open && <Drilldown group={group} title={title} />}
-  </Dialog>
-}
+const collectionLabels = { company: "Companies", individual: "Individuals" } as const
 
 export function Money({ data }: { data: Dashboard }) {
   const { receivables, collections } = data
+  const [group, setGroup] = useState<keyof typeof collectionLabels>(
+    () => collections.company.bills || !collections.individual.bills ? "company" : "individual",
+  )
+  const { currentData, isFetching, isError, refetch } = useGetDashboardCustomersQuery({ group, page: 1 })
+  const rows = currentData?.items.slice(0, 8) ?? []
+  const total = currentData?.total_count ?? 0
   return <>
     <article className="hero s5 owed-hero">
       <DrumDecoration />
@@ -129,15 +126,22 @@ export function Money({ data }: { data: Dashboard }) {
       <div className="amt num"><small>AED</small>{amount(receivables.amount)}</div>
       <Aging receivables={receivables} hero />
       <div className="trio">
-        <CollectionGroup group="company" collection={collections.company} />
-        <CollectionGroup group="individual" collection={collections.individual} />
+        {(["company", "individual"] as const).map((kind) => (
+          <button key={kind} type="button" className="collection-group" aria-pressed={group === kind}
+            aria-controls="pending-collection-list" onClick={() => setGroup(kind)}>
+            <b className="num">{amount(collections[kind].amount)}</b>
+            <span>{collectionLabels[kind]} · {plural(collections[kind].bills, "bill")}</span>
+          </button>
+        ))}
         <div><b className="num">{count(receivables.bills)}</b><span>Unpaid bills</span></div>
       </div>
     </article>
-    <article className="card s7">
-      <CardHeading icon={ListFilterIcon} color="amb" title="Who owes the most" />
-      <Rows group="debtors" rows={receivables.top} />
-      {receivables.customers > receivables.top.length && <SeeAll group="debtors" title="Who owes the most" total={receivables.customers} />}
+    <article className="card s7" id="pending-collection-list" aria-busy={isFetching}>
+      <CardHeading icon={ListFilterIcon} color="amb" title="Who owes the most" detail={collectionLabels[group]} />
+      {isFetching ? <p role="status" className="flex gap-2"><Spinner />Loading customers…</p> : isError
+        ? <div role="alert">Couldn’t load customers. <Button variant="outline" onClick={() => void refetch()}>Try again</Button></div>
+        : <Rows group={group} rows={rows} />}
+      {total > rows.length && <SeeAll key={group} group={group} title={collectionLabels[group]} total={total} />}
     </article>
   </>
 }

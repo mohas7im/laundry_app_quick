@@ -74,8 +74,8 @@ function AreaChart({ series, period }: { series: Point[]; period: Period }) {
   </>
 }
 
-export function SalesHero({ data, period, select, span }: {
-  data: Dashboard; period: Period; select: (period: Period) => void; span: string
+export function SalesHero({ data, period, select, span, showPeriodTotals = false }: {
+  data: Dashboard; period: Period; select: (period: Period) => void; span: string; showPeriodTotals?: boolean
 }) {
   const current = data.periods[period]
   const prior = data.periods[previous[period]]
@@ -92,7 +92,10 @@ export function SalesHero({ data, period, select, span }: {
     }} />)}
     <div className="seg" role="group" aria-label="Period">
       {(Object.keys(labels) as Period[]).map((key) => (
-        <button type="button" key={key} aria-pressed={key === period} onClick={() => select(key)}>{labels[key]}</button>
+        <button type="button" key={key} aria-pressed={key === period} onClick={() => select(key)}>
+          {labels[key]}
+          {showPeriodTotals && <span className="period-total num">{formatMoney(data.periods[key].sales)}</span>}
+        </button>
       ))}
     </div>
     <div className="hl">{period === "today" ? "Today so far" : period === "week" ? "This week" : "Sales"} · {range}</div>
