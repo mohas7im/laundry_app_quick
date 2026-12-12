@@ -248,6 +248,10 @@ export const router = createBrowserRouter([
                 path: "owner/access",
                 lazy: lazyPage(() => import("@/features/owner/pages/owner-access-page"), (m) => m.OwnerAccessPage),
               },
+              {
+                path: "owner/users",
+                lazy: lazyPage(() => import("@/features/owner/pages/users-passwords-page"), (m) => m.UsersPasswordsPage),
+              },
             ],
           },
         ],
