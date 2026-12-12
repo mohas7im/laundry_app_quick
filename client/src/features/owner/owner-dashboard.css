@@ -118,8 +118,6 @@ h1,h2,h3{margin:0}
 .late{color:var(--coral);font-weight:700}
 .ib{width:38px;height:38px;border-radius:12px;border:0;background:var(--ice);color:var(--navy);display:grid;place-items:center;flex:none;transition:transform .12s}
 .ib:active{transform:scale(.92)}
-.ib.wa{background:var(--greenbg);color:var(--green)}
-.acts{display:flex;gap:6px}
 .more{width:100%;min-height:44px;margin-top:12px;border:1.5px dashed var(--line);border-radius:14px;background:transparent;color:var(--navy);font-weight:700}
 
 /* attention */

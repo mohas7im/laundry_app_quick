@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { BellIcon, Clock3Icon, ListFilterIcon, MessageCircleIcon, PhoneIcon, StarIcon, TrophyIcon, UserRoundPlusIcon, UsersRoundIcon } from "lucide-react"
+import { Clock3Icon, ListFilterIcon, PhoneIcon, StarIcon, TrophyIcon, UserRoundPlusIcon, UsersRoundIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
@@ -10,18 +10,10 @@ import { Avatar, CardHeading, DrumDecoration, IconTile } from "./dashboard-share
 
 const plural = (n: number, unit: string) => count(n) + " " + unit + (n === 1 ? "" : "s")
 
-function Contact({ row, reminder = false }: { row: CustomerRow; reminder?: boolean }) {
+function CallCustomer({ row }: { row: CustomerRow }) {
   const phone = row.phone
   if (!/^\+[1-9]\d{6,14}$/.test(phone)) return null
-  const text = reminder ? "?text=" + encodeURIComponent("Hello " + row.name +
-    ", a reminder from Comfort Plus Laundry that you have " + formatMoney(row.amount) + " outstanding. Thank you.") : ""
-  return <div className="acts">
-    {!reminder && <a className="ib" href={"tel:" + phone} aria-label={"Call " + row.name}><PhoneIcon size={18} /></a>}
-    <a className={reminder ? "ib" : "ib wa"} href={"https://wa.me/" + phone.slice(1) + text}
-      target="_blank" rel="noopener noreferrer" aria-label={(reminder ? "Remind " : "WhatsApp ") + row.name}>
-      {reminder ? <BellIcon size={18} /> : <MessageCircleIcon size={18} />}
-    </a>
-  </div>
+  return <a className="ib" href={"tel:" + phone} aria-label={"Call " + row.name}><PhoneIcon size={18} /></a>
 }
 
 function Rows({ group, rows }: { group: CustomerGroup | "top"; rows: CustomerRow[] }) {
@@ -42,8 +34,7 @@ function Rows({ group, rows }: { group: CustomerGroup | "top"; rows: CustomerRow
     {group !== "lapsed" && <div className="le"><b className="num">{formatMoney(row.amount)}</b>
       {group === "new" && <div className="m">spent</div>}
     </div>}
-    {group === "lapsed" && <Contact row={row} />}
-    {debtor && <Contact row={row} reminder />}
+    {group === "lapsed" && <CallCustomer row={row} />}
   </li>)}</ul>
 }
 
@@ -144,7 +135,7 @@ export function Money({ data }: { data: Dashboard }) {
       </div>
     </article>
     <article className="card s7">
-      <CardHeading icon={ListFilterIcon} color="amb" title="Who owes the most" detail="Tap the bell to open a WhatsApp reminder" />
+      <CardHeading icon={ListFilterIcon} color="amb" title="Who owes the most" />
       <Rows group="debtors" rows={receivables.top} />
       {receivables.customers > receivables.top.length && <SeeAll group="debtors" title="Who owes the most" total={receivables.customers} />}
     </article>
