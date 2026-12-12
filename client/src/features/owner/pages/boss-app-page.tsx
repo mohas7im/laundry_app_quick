@@ -11,6 +11,7 @@ import { Home } from "../components/dashboard-home"
 import { Sales, SalesHero } from "../components/dashboard-sales"
 import { initials } from "../dashboard-format"
 import { useGetOwnerDashboardQuery, type Period } from "../dashboard-api"
+import { rememberOwnerWorkspace } from "../workspace"
 import "../owner-dashboard.css"
 
 const tabs = {
@@ -23,28 +24,26 @@ type Tab = keyof typeof tabs
 const dateFormat = shopDateFormat({ weekday: "long", day: "numeric", month: "long" })
 const hourFormat = shopDateFormat({ hour: "numeric", hourCycle: "h23" })
 
-function TabLinks({ tab, desktop = false }: { tab: Tab; desktop?: boolean }) {
+function TabLinks({ tab }: { tab: Tab }) {
   return Object.entries(tabs).map(([key, { label, path }]) => (
     <Link key={key} to={"#" + key} aria-current={key === tab ? "page" : undefined}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {key === "money" && <rect x="2" y="6" width="20" height="13" rx="3" />}
         <path d={path} />
-      </svg><span>{desktop && key === "money" ? "Money owed" : label}</span>
+      </svg><span>{label}</span>
     </Link>
   ))
 }
 
-function OwnerMenu({ desktop = false }: { desktop?: boolean }) {
+function OwnerMenu() {
   const { user, logout } = useAuth()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="account" aria-label="Owner menu">
         <span className="me">{initials(user?.full_name || user?.email || "Owner")}</span>
-        {desktop && <span>{user?.full_name || "Owner"}</span>}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={desktop ? "start" : "end"} side={desktop ? "top" : "bottom"} className="min-w-44">
-        <DropdownMenuItem render={<Link to="/shop" />}>Shop view</DropdownMenuItem>
+      <DropdownMenuContent align="end" className="min-w-44">
         <DropdownMenuItem render={<Link to="/owner/users" />}>Users &amp; passwords</DropdownMenuItem>
         <DropdownMenuItem render={<Link to="/owner/access" />}>Owner access</DropdownMenuItem>
         <DropdownMenuItem onClick={() => void logout()}>Sign out</DropdownMenuItem>
@@ -53,7 +52,7 @@ function OwnerMenu({ desktop = false }: { desktop?: boolean }) {
   )
 }
 
-export function OwnerDashboardPage() {
+export function BossAppPage() {
   const { hash } = useLocation()
   const key = hash.slice(1)
   const tab: Tab = Object.hasOwn(tabs, key) ? key as Tab : "home"
@@ -76,36 +75,28 @@ export function OwnerDashboardPage() {
   }
 
   return <div className="owner-dashboard">
-    <div className="shell">
-      <aside className="side">
-        <div className="lgo"><img src="/owner-comfort-logo.png" alt="Comfort+ Your Neighbourhood Laundry" /></div>
-        <nav aria-label="Main menu"><TabLinks tab={tab} desktop /></nav>
-        <div className="br"><OwnerMenu desktop /></div>
-      </aside>
-      <div>
-        <header className="bar"><div className="barin">
-          <img src="/owner-comfort-logo.png" alt="Comfort+ Your Neighbourhood Laundry" />
-          <OwnerMenu />
-        </div></header>
-        <main className="wrap">
-          <section className="view on" key={tab} aria-labelledby="owner-title">
-            <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1><p>{headings[tab][1]}</p></div>
-            {isLoading && <p role="status" className="flex gap-2"><Spinner />Loading dashboard…</p>}
-            {isError && <div className="card" role="alert">Couldn’t refresh the dashboard.{" "}
-              <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
-            </div>}
-            {data && tab === "home" && <>
-              <SalesHero data={data} period={homePeriod} select={setHomePeriod} span="s8" /><Home data={data} />
-            </>}
-            {data && tab === "sales" && <>
-              <SalesHero data={data} period={salesPeriod} select={setSalesPeriod} span="s12" /><Sales data={data} />
-            </>}
-            {data && tab === "customers" && <Customers data={data} />}
-            {data && tab === "money" && <Money data={data} />}
-          </section>
-        </main>
-      </div>
-    </div>
+    <header className="bar"><div className="barin">
+      <img src="/owner-comfort-logo.png" alt="Comfort+ Your Neighbourhood Laundry" />
+      <Link className="full-software" to="/shop" onClick={() => rememberOwnerWorkspace("full")}>Full software</Link>
+      <OwnerMenu />
+    </div></header>
+    <main className="wrap">
+      <section className="view on" key={tab} aria-labelledby="owner-title">
+        <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1><p>{headings[tab][1]}</p></div>
+        {isLoading && <p role="status" className="flex gap-2"><Spinner />Loading dashboard…</p>}
+        {isError && <div className="card" role="alert">Couldn’t refresh the dashboard.{" "}
+          <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
+        </div>}
+        {data && tab === "home" && <>
+          <SalesHero data={data} period={homePeriod} select={setHomePeriod} span="s8" showPeriodTotals /><Home data={data} />
+        </>}
+        {data && tab === "sales" && <>
+          <SalesHero data={data} period={salesPeriod} select={setSalesPeriod} span="s12" /><Sales data={data} />
+        </>}
+        {data && tab === "customers" && <Customers data={data} />}
+        {data && tab === "money" && <Money data={data} />}
+      </section>
+    </main>
     <nav className="tabs" aria-label="Main menu"><TabLinks tab={tab} /></nav>
   </div>
 }

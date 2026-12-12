@@ -2,6 +2,7 @@ import { LoaderIcon } from "lucide-react"
 import { lazy, Suspense } from "react"
 import { Navigate, Outlet, useLocation } from "react-router"
 
+import { ownerWorkspace } from "@/features/owner/workspace"
 import { useAuth } from "@/lib/auth/use-auth"
 import { LOGIN_PATH } from "@/lib/auth/session"
 
@@ -41,11 +42,15 @@ const StaffDashboard = lazy(async () => {
   return { default: DashboardPage }
 })
 
-/** Owners land on their business-wide dashboard when entering at the app root. */
 export function DashboardEntry({ shop = false }: { shop?: boolean }) {
   const { user } = useAuth()
-  if (user?.is_owner && !shop) return <Navigate to="/owner/dashboard" replace />
+  if (user?.is_owner && !shop && ownerWorkspace() === "boss") return <Navigate to="/owner" replace />
   return <Suspense fallback={<FullPageSpinner />}><StaffDashboard /></Suspense>
+}
+
+export function LegacyOwnerLink() {
+  const { hash, search } = useLocation()
+  return <Navigate to={{ pathname: "/owner", search, hash }} replace />
 }
 
 /** Users with this permission only; others go to the dashboard. */
