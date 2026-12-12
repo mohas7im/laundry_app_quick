@@ -147,11 +147,18 @@ def branch_permission(*codes):
     return HasBranchPermission
 
 
-class IsOwner(permissions.BasePermission):
+PROFILE_INCOMPLETE_MESSAGE = 'Your profile is not complete. Verify your email to open the owner pages.'
+
+
+def has_verified_email(user) -> bool:
+    """True once the user proved they read their email (a code, accounts/codes.py)."""
+    return bool(user.verified_email and user.email_verified_at)
+
+
+class IsOwnerRole(permissions.BasePermission):
     """
-    The business owner only (the owner's reports). The user must hold the Owner role
-    organization-wide. Checked against the database, not the token, and nothing else
-    opens it: no other role, no permission code, no flag on the account.
+    The user holds the Owner role organization-wide (database, not the token), verified or not.
+    The steps that complete the owner's profile use this name; the owner pages use IsOwner (same rule today).
     """
 
     message = 'Only the owner can see this.'
@@ -163,6 +170,17 @@ class IsOwner(permissions.BasePermission):
             request._access = get_access(request.user)
         return request._access.is_owner
 
+
+class IsOwner(IsOwnerRole):
+    """
+    The business owner only (the owner's reports, Owner access, Users & passwords): the Owner role,
+    organization-wide. Checked against the database, not the token, and nothing else opens it.
+
+    An owner who has not verified their email ("profile not complete") is NOT refused here: the
+    previous web app, still running against this API, has no way to verify, and must keep working.
+    The new web app closes the owner pages itself until MeSerializer.profile_complete is true.
+    """
+    # PROFILE_INCOMPLETE_MESSAGE / has_verified_email are for that check.
 
 METHOD_ACTIONS = {
     'GET': 'view', 'HEAD': 'view', 'OPTIONS': 'view',

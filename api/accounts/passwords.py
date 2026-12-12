@@ -31,4 +31,4 @@ def set_password_by_owner(actor: User, target: User, new_password: str) -> None:
     target.set_password(new_password)
     target.save(update_fields=['password'])
     revoke_all_sessions(target)
-    audit.record(actor, audit.USER_PASSWORD_SET, target=target.email, detail='Set by the owner. Sessions ended.')
+    audit.record(actor, audit.USER_PASSWORD_SET, target=target.audit_name, detail='Set by the owner. Sessions ended.')

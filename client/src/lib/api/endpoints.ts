@@ -26,6 +26,12 @@ export const ENDPOINTS = {
     // owner sign-in with Google: `google` says if it is switched on; `googleStart` is a page visit, not an API call
     google: "/api/auth/google/",
     googleStart: "/api/auth/google/start/",
+    // forgot password (code goes to the owner's email) and the owner's own email verification
+    forgotPassword: "/api/auth/forgot-password/",
+    forgotPasswordConfirm: "/api/auth/forgot-password/confirm/",
+    ownerEmail: "/api/auth/owner-email/",
+    ownerEmailSendCode: "/api/auth/owner-email/send-code/",
+    ownerEmailVerify: "/api/auth/owner-email/verify/",
   },
   owner: {
     googleEmails: crud("/api/owner/google-emails"),

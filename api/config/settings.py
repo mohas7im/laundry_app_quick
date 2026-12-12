@@ -184,14 +184,19 @@ REST_FRAMEWORK = {
     'DEFAULT_FILTER_BACKENDS': ['common.pagination.SearchTermFilter'],
     'DEFAULT_THROTTLE_RATES': {
         'login': '10/min',
+        # per IP: asking for a code (reset or email verification) and trying one
+        'code_request': '10/hour',
+        'code_try': '30/hour',
     },
 }
 
 
-# JWT: access 15 minutes, refresh 7 days (rotated + blacklisted on use)
+# JWT: access 15 minutes, refresh rotated + blacklisted on use. REFRESH_TOKEN_LIFETIME is the longest a
+# refresh token can live ("Stay signed in" ticked: 30 days). Not ticked, accounts/tokens.py makes it
+# AUTH_SESSION['SHORT_REFRESH_LIFETIME'] and the cookie ends when the browser closes.
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'UPDATE_LAST_LOGIN': True,
@@ -199,6 +204,10 @@ SIMPLE_JWT = {
     # Standard JWT subject claim. Branch/role/permission claims are added in accounts/tokens.py.
     'USER_ID_CLAIM': 'sub',
     'AUTH_HEADER_TYPES': ('Bearer',),
+}
+
+AUTH_SESSION = {
+    'SHORT_REFRESH_LIFETIME': timedelta(hours=12),  # "Stay signed in" not ticked
 }
 
 # HttpOnly auth cookies
@@ -238,11 +247,23 @@ SESSION_COOKIE_SECURE = not DEBUG
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Real mail needs EMAIL_HOST (production: Brevo smtp-relay.brevo.com:587, see docs/runbooks/email.md).
+# Development falls back to console output. Django's test runner uses the in-memory outbox.
+email_host = os.getenv('EMAIL_HOST', '')
+MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'}}
+if email_host:
+    MAILERS['default'] = {
+        'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+        'OPTIONS': {
+            'host': email_host,
+            'port': int(os.getenv('EMAIL_PORT', '587')),
+            'use_tls': os.getenv('EMAIL_USE_TLS', 'True') == 'True',
+            'username': os.getenv('EMAIL_HOST_USER', ''),
+            'password': os.getenv('EMAIL_HOST_PASSWORD', ''),
+            'timeout': 15,  # seconds: a slow mail server must not hang the login page
+        },
+    }
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Comfort Plus Laundry <no-reply@localhost>')
 
 
 # Orders (orders/pricing.py). Prices are VAT-inclusive.

@@ -1,6 +1,7 @@
 import { LoaderIcon } from "lucide-react"
 import { Navigate, Outlet, useLocation } from "react-router"
 
+import { ProfileIncomplete } from "@/features/owner/components/owner-email-verify"
 import { useAuth } from "@/lib/auth/use-auth"
 import { LOGIN_PATH } from "@/lib/auth/session"
 
@@ -42,9 +43,13 @@ export function RequirePermission({ permission }: { permission: string }) {
   return <Outlet />
 }
 
-/** The owner only (the pages of the sidebar's Owner section); others go to the dashboard. */
+/**
+ * The owner only (the pages of the sidebar's Owner section); others go to the dashboard.
+ * An owner who has not verified their email sees why the page is closed, and the form to fix it.
+ */
 export function RequireOwner() {
   const { user } = useAuth()
   if (!user?.is_owner) return <Navigate to="/" replace />
+  if (!user.profile_complete) return <ProfileIncomplete />
   return <Outlet />
 }

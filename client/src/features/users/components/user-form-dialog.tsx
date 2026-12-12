@@ -54,6 +54,7 @@ function UserForm({ user, onDone }: { user?: StaffUser | null; onDone: () => voi
   const roles = useGetRolesQuery()
   const { user: me } = useAuth()
 
+  const [username, setUsername] = useState(user?.username ?? "")
   const [email, setEmail] = useState(user?.email ?? "")
   const [fullName, setFullName] = useState(user?.full_name ?? "")
   const [phone, setPhone] = useState(user?.phone ?? "")
@@ -95,6 +96,7 @@ function UserForm({ user, onDone }: { user?: StaffUser | null; onDone: () => voi
       await save({
         id: user?.id,
         data: {
+          username,
           email,
           full_name: fullName,
           phone,
@@ -118,7 +120,7 @@ function UserForm({ user, onDone }: { user?: StaffUser | null; onDone: () => voi
       <FieldGroup>
         <DialogHeader>
           <DialogTitle>{user ? `Edit ${user.full_name}` : "New user"}</DialogTitle>
-          <DialogDescription>Staff log in with this email and password.</DialogDescription>
+          <DialogDescription>Staff log in with this username and password.</DialogDescription>
         </DialogHeader>
 
         {noRoles && (
@@ -146,8 +148,19 @@ function UserForm({ user, onDone }: { user?: StaffUser | null; onDone: () => voi
               aria-invalid={!!errors.phone || undefined} />
             {errors.phone && <FieldError>{errors.phone}</FieldError>}
           </Field>
+          <Field data-invalid={!!errors.username || undefined}>
+            <FieldLabel htmlFor="user-username">Username</FieldLabel>
+            <Input id="user-username" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="e.g. comfort"
+              value={username} disabled={!!user && !me?.is_owner} onChange={(e) => setUsername(e.target.value)}
+              aria-invalid={!!errors.username || undefined} />
+            {errors.username ? (
+              <FieldError>{errors.username}</FieldError>
+            ) : (
+              <FieldDescription>Letters, numbers, dots, dashes. Staff type this to log in.</FieldDescription>
+            )}
+          </Field>
           <Field data-invalid={!!errors.email || undefined}>
-            <FieldLabel htmlFor="user-email">Email</FieldLabel>
+            <FieldLabel htmlFor="user-email">Email (optional)</FieldLabel>
             <Input id="user-email" type="email" autoComplete="off" value={email}
               onChange={(e) => setEmail(e.target.value)} aria-invalid={!!errors.email || undefined} />
             {errors.email && <FieldError>{errors.email}</FieldError>}
