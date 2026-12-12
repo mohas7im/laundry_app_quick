@@ -87,6 +87,7 @@ Then, as for every update of this app:
 | Back on the login page: "not on the owner list" | The address is not in the list | Owner access page (or `OWNER_GOOGLE_EMAILS` before first use) |
 | Back on the login page: "did not finish" | Cancelled, took over 10 minutes, or the server could not reach Google | Try again; then look at the api log for "Google sign-in failed" |
 | Back on the login page: "belongs to a staff account" | A staff user already has this email | Use another Google address, or change the staff user's email |
+| Back on the login page: "cannot confirm this address" (`not_authoritative`) | First sign-in with an address that is not Gmail/Googlemail and has no matching Google Workspace domain | Use the owner's Gmail address, or a Workspace address of your own domain. Nothing is created and the refusal is in the audit log |
 | Back on the login page: "a different Google account" | Someone else's Google account now shows this email, or the person made a new Google account with the same address. The first Google account that signed in with a listed email is the only one accepted for it | If the new account is really theirs: an owner removes the email on Owner access and adds it again, then switches their user on in Users |
 | Back on the login page: "... an account that is switched off" | The email was taken off the list earlier (that switches a Google-only account off), or the user was switched off on the Users page | An owner opens Users, edits that user and switches it on. Putting the email back on the list does not do this by itself |
 

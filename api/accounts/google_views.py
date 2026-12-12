@@ -36,6 +36,7 @@ REFUSAL_DETAIL = {        # audit text for the refusals decided in owner_access.
     owner_access.NOT_ALLOWED: 'Not on the owner list.',
     owner_access.ACCOUNT: 'The account with this email is not an active owner.',
     owner_access.OTHER_GOOGLE: 'A different Google account than the one tied to this email.',
+    owner_access.NOT_AUTHORITATIVE: 'First sign-in: Google cannot vouch for this address (not Gmail, no matching hosted domain).',
 }
 
 

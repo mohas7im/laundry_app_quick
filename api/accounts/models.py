@@ -37,6 +37,13 @@ class User(AbstractBaseUser):
     # Every login token carries this number ("tv") and is refused once it no longer matches:
     # raising it ends all of the user's sessions at once (accounts/tokens.py: revoke_all_sessions).
     token_version = models.PositiveIntegerField(default=0, db_default=0)
+    # True for an owner account that the first Google sign-in created: Google is its only way in.
+    # Password login is refused for it and no password can be set for it (login, Users page, owner
+    # reset). Owners that already had a password before Google sign-in stay False (legacy exception).
+    google_only = models.BooleanField(default=False, db_default=False)
+    # The owner-list email this user signs in through (lower case). It stays when the user's own
+    # email is changed or the list entry is removed, so adding the email again finds the same user.
+    google_email = models.CharField(max_length=254, blank=True, default='', db_default='')
     date_joined = models.DateTimeField(default=timezone.now, db_column='created_at')
 
     objects = UserManager()
@@ -89,7 +96,8 @@ class OwnerGoogleEmail(models.Model):
 
     def is_for(self, user) -> bool:
         """True if `user` signs in through this entry (or, before any sign-in, has its email)."""
-        return self.user_id == user.pk or self.email == user.email.strip().lower()
+        return (self.user_id == user.pk or self.email == user.email.strip().lower()
+                or self.email == user.google_email)
 
 
 class AuditLog(models.Model):

@@ -10,6 +10,10 @@ The list (table `owner_google_emails`)
   stores that account's Google id (`sub`) on the entry. From then on a different Google
   account showing the same email is refused: an address can pass to someone else, the id
   cannot. Removing the entry and adding it again clears the id (a fresh start, by an owner).
+- The first sign-in (the one that stores the id) needs more than `email_verified`: for an address
+  from another provider Google's claim can outlive a change of mailbox owner. It is accepted only
+  for a Gmail/Googlemail address, or when the token's hosted domain (`hd`) is the address's own
+  domain. Anything else is refused and audited. After enrollment the id is what counts.
 
 The account (one per Google email, for every branch)
 - A listed, Google-verified email signs in as the user with that email.
@@ -18,6 +22,12 @@ The account (one per Google email, for every branch)
 - A user with that email exists but is not an owner, or is switched off: sign-in is refused.
   Being on the list never gives the Owner role to an existing account, and never switches
   an account back on (an owner does that on the Users page).
+- An account made here is Google-only (users.google_only): password login is refused for it
+  and no password can be set for it (login, Users page, owner reset). Owners that already had a
+  password stay as they are (the approved legacy exception).
+- The user keeps the list email in users.google_email. It outlives the entry, so removing and
+  adding the email again, also after the user's own email was changed, finds the same user (still
+  switched off until an owner switches it on) instead of creating a second owner.
 - The entry remembers the user who signed in through it. Taking an email off the list ends
   every session of that user at once (tokens.revoke_all_sessions: access and refresh
   tokens), also when the user's email was changed on the Users page in the meantime. If
@@ -41,6 +51,10 @@ UNVERIFIED = 'unverified'        # Google has not verified this email address
 NOT_ALLOWED = 'not_allowed'      # not on the owner list
 ACCOUNT = 'account'              # the email belongs to a staff account, or to one that is switched off
 OTHER_GOOGLE = 'other_google'    # the email is listed, but for another Google account than this one
+NOT_AUTHORITATIVE = 'not_authoritative'  # first sign-in with an address Google cannot vouch for
+
+# Addresses Google itself issues and controls: `email_verified` for these is authoritative.
+GOOGLE_MAIL_DOMAINS = ('gmail.com', 'googlemail.com')
 
 _SEED_LOCK = 7_106_112  # any fixed number: the PostgreSQL advisory lock taken while the list is first filled
 
@@ -85,17 +99,41 @@ def ensure_seeded() -> None:
             audit.record(None, audit.OWNER_EMAIL_SEEDED, target=normalize(email), detail='From the server settings.')
 
 
+def google_vouches_for(claims: dict, email: str) -> bool:
+    """
+    True when Google's word that the person owns `email` can be trusted for a first enrollment: the
+    address is a Gmail address (Google runs the mailbox), or the token's hosted domain (`hd`, a
+    Google Workspace domain) is the address's own domain. For any other provider `email_verified`
+    can outlive a change of mailbox owner, so such an address is refused.
+    """
+    domain = email.rpartition('@')[2]
+    if not domain:
+        return False
+    if domain in GOOGLE_MAIL_DOMAINS:
+        return True
+    return str(claims.get('hd') or '').strip().lower() == domain
+
+
+def _user_of(email: str, user_id) -> User | None:
+    """
+    The user behind a list email, locked until the transaction ends: the one that signed in through
+    the entry (user_id), else the one tied to this email (`google_email`, which survives the entry's
+    removal and a change of the user's own email), else the user whose email it is.
+    """
+    users = User.objects.select_for_update()
+    if user_id:
+        return users.filter(pk=user_id).first()
+    return users.filter(google_email=email).first() or users.filter(email__iexact=email).first()
+
+
 def _account_of(entry: OwnerGoogleEmail) -> User | None:
     """
     The account this entry lets in, locked until the transaction ends: the user that signed in
     through it (whatever their email is now), or, before any sign-in, the owner with its email.
     A staff account that merely has a listed email could never use Google: not returned.
     """
-    users = User.objects.select_for_update()
-    if entry.user_id:
-        return users.filter(pk=entry.user_id).first()
-    user = users.filter(email__iexact=entry.email).first()
-    return user if user is not None and is_owner_user(user) else None
+    user = _user_of(entry.email, entry.user_id)
+    return user if user is not None and (entry.user_id or user.google_email or is_owner_user(user)) else None
 
 
 def add_email(actor: User, email: str) -> OwnerGoogleEmail:
@@ -149,17 +187,20 @@ def owner_for_sign_in(claims: dict) -> User:
     if entry.google_sub and entry.google_sub != sub:
         raise SignInRefused(OTHER_GOOGLE, email)
 
+    if not entry.google_sub and not google_vouches_for(claims, email):  # first enrollment only
+        raise SignInRefused(NOT_AUTHORITATIVE, email)
+
     # the user who signed in through this entry before (their email may have been changed since),
-    # otherwise the user with this email
-    users = User.objects.select_for_update()
-    user = users.filter(pk=entry.user_id).first() if entry.user_id else users.filter(email__iexact=email).first()
+    # otherwise the user tied to this email, otherwise the user with this email
+    user = _user_of(email, entry.user_id)
     if user is not None and (not user.is_active or not is_owner_user(user)):
         raise SignInRefused(ACCOUNT, email)
 
     if user is None:
         owner_role = ensure_owner_role(Role, RolePermission, Permission)
         name = str(claims.get('name') or email)[:150]
-        user = User.objects.create_user(email=email, password=None, full_name=name)  # None: no password login
+        user = User.objects.create_user(  # password None: no password login, ever (google_only)
+            email=email, password=None, full_name=name, google_only=True, google_email=email)
         UserRole.objects.create(user=user, role=owner_role, branch=None)
         audit.record(user, audit.OWNER_ACCOUNT_CREATED, target=email, detail='First Google sign-in.')
     if not entry.google_sub or entry.user_id != user.pk:
@@ -169,4 +210,7 @@ def owner_for_sign_in(claims: dict) -> User:
         entry.google_sub = sub
         entry.user = user  # removal ends this user's sessions, whatever their email is by then
         entry.save(update_fields=['google_sub', 'user'])
+    if user.google_email != email:
+        user.google_email = email  # survives the entry's removal: adding the email again finds this user
+        user.save(update_fields=['google_email'])
     return user

@@ -1,6 +1,7 @@
 """Owner sign-in with Google and the owner list. Google itself is never called: its answers are mocked."""
 import base64
 import hashlib
+import http.client
 import time
 from types import SimpleNamespace
 from unittest import mock
@@ -35,8 +36,15 @@ CALLBACK = '/api/auth/google/callback/'
 EMAILS = '/api/owner/google-emails/'
 
 
-def claims_for(email=BOSS, verified=True, name='The Boss', sub='google-id-1'):
-    return {'sub': sub, 'email': email, 'email_verified': verified, 'name': name}
+def claims_for(email=BOSS, verified=True, name='The Boss', sub='google-id-1', hd='auto'):
+    """ID token claims. By default the account is a Workspace one whose hosted domain (`hd`) is the address's own
+    domain; pass hd=None for an account without one (a plain Gmail or other third-party account)."""
+    claims = {'sub': sub, 'email': email, 'email_verified': verified, 'name': name}
+    if hd == 'auto':
+        hd = email.rpartition('@')[2]
+    if hd is not None:
+        claims['hd'] = hd
+    return claims
 
 
 def actions(target=None):
@@ -62,7 +70,7 @@ class GoogleSignInTests(Base):
         sent = self.start(client)
         return self.callback(claims or claims_for(), sent['state'], client)[0]
 
-    def assert_refused(self, res, reason, logged=1, email=''):
+    def assert_refused(self, res, reason, logged=1, email='', detail_has=''):
         """Sent back to the login page with no login cookies, and written to the audit log `logged` times."""
         self.assertEqual(res.status_code, 302)
         self.assertEqual(res['Location'], f'/login?google={reason}')
@@ -72,6 +80,7 @@ class GoogleSignInTests(Base):
         self.assertEqual([(row.actor, row.target) for row in rows], [(None, email)] * logged)
         for row in rows:  # says why, and never holds what Google sent
             self.assertTrue(row.detail)
+            self.assertIn(detail_has, row.detail)
             self.assertNotIn('one-time-code', row.detail)
             self.assertNotIn('raw-id-token', row.detail)
 
@@ -144,6 +153,46 @@ class GoogleSignInTests(Base):
         # the enrolled account still gets in
         self.assertEqual(self.sign_in(client=APIClient())['Location'], '/')
         self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_GOOGLE_ENROLLED).count(), 1)
+
+    def test_first_sign_in_needs_an_address_google_vouches_for(self):
+        # a third-party address (not Gmail) with no matching hosted domain: refused and audited
+        for attempt, hd in enumerate((None, '', 'other.example.org'), start=1):
+            res = self.sign_in(claims_for(hd=hd), client=APIClient())
+            self.assert_refused(res, 'not_authoritative', logged=attempt, email=BOSS)
+        self.assertFalse(User.objects.filter(email=BOSS).exists())
+        self.assertEqual(OwnerGoogleEmail.objects.get(email=BOSS).google_sub, '')
+        # the hosted domain of the token is the address's own domain: accepted
+        self.assertEqual(self.sign_in(claims_for(hd='Example.COM'), client=APIClient())['Location'], '/')
+        self.assertEqual(OwnerGoogleEmail.objects.get(email=BOSS).google_sub, 'google-id-1')
+
+    def test_gmail_addresses_need_no_hosted_domain(self):
+        for email in ('boss@gmail.com', 'boss@googlemail.com'):
+            with self.subTest(email=email), override_settings(OWNER_GOOGLE_EMAILS=[email]):
+                OwnerGoogleEmail.objects.all().delete()
+                AuditLog.objects.all().delete()  # so the list is seeded again from the settings
+                res = self.sign_in(claims_for(email=email, hd=None), client=APIClient())
+                self.assertEqual(res['Location'], '/')
+                self.assertEqual(OwnerGoogleEmail.objects.get(email=email).google_sub, 'google-id-1')
+
+    def test_gmail_lookalike_domains_are_not_trusted(self):
+        with override_settings(OWNER_GOOGLE_EMAILS=['boss@notgmail.com']):
+            res = self.sign_in(claims_for(email='boss@notgmail.com', hd=None))
+        self.assert_refused(res, 'not_authoritative', email='boss@notgmail.com')
+
+    def test_the_address_check_is_for_the_first_sign_in_only(self):
+        self.sign_in()  # enrolled with a hosted domain
+        again = self.sign_in(claims_for(hd=None), client=APIClient())
+        self.assertEqual(again['Location'], '/')
+
+    def test_a_token_response_cut_short_is_a_refused_sign_in(self):
+        sent = self.start()
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b'{"id_tok')
+        with mock.patch('accounts.google.urllib.request.urlopen', return_value=response):
+            res = self.client.get(CALLBACK, {'code': 'one-time-code', 'state': sent['state']})
+        self.assert_refused(res, 'failed', detail_has='IncompleteRead')
+        self.assertEqual(res.cookies[google.FLOW_COOKIE].value, '')  # the attempt's cookie is removed
+        self.assertEqual(self.client.get('/api/auth/me/').status_code, 401)
 
     def test_token_without_a_google_id_is_refused(self):
         for sub in ('', None):
@@ -510,6 +559,69 @@ class OwnerEmailListTests(Base):
         self.assertTrue(second.is_active)  # still has the password login
         self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)        # the Google session: access token
         self.assertEqual(their_client.post('/api/auth/refresh/').status_code, 401)  # ... and refresh token
+
+    def test_removing_renaming_and_adding_again_does_not_make_a_second_owner(self):
+        account, their_client = self.google_owner()
+        self.as_owner()
+        self.client.patch(f'/api/users/{account.id}/', {'email': 'renamed@example.com'}, format='json')
+        self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/').status_code, 200)
+        account.refresh_from_db()
+        self.assertFalse(account.is_active)
+        self.assertEqual(self.add(BOSS)['enrolled'], False)  # a fresh entry, tied to no Google account
+
+        # the original user is found again: still switched off, so refused; no new owner is made
+        self.assertEqual(self.google_sign_in(APIClient())['Location'], '/login?google=account')
+        self.assertFalse(User.objects.filter(email=BOSS).exists())
+        self.assertEqual(UserRole.objects.filter(role=self.owner_role).count(), 2)  # the first owner and this one
+
+        # an owner switches it on: the same user comes in, and the entry is tied to them again
+        self.client.patch(f'/api/users/{account.id}/', {'is_active': True}, format='json')
+        again = APIClient()
+        self.assertEqual(self.google_sign_in(again)['Location'], '/')
+        self.assertEqual(body(again.get('/api/auth/me/'))['id'], str(account.id))
+        self.assertEqual(self.entry(BOSS).user_id, account.id)
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)  # the old tokens stay dead
+
+    def test_a_google_created_owner_is_google_only_and_cannot_get_a_password(self):
+        account, their_client = self.google_owner()
+        self.assertTrue(account.google_only)
+        self.assertEqual(account.google_email, BOSS)
+        self.assertFalse(account.has_usable_password())
+        self.as_owner()
+        # the Users page cannot set one
+        res = self.client.patch(f'/api/users/{account.id}/', {'password': 'Another-Str0ng-pass-987'}, format='json')
+        self.assertEqual(res.status_code, 400)
+        account.refresh_from_db()
+        self.assertFalse(account.has_usable_password())
+        # the owner's own "change password" cannot either
+        res = their_client.post('/api/auth/change-password/',
+                                {'current_password': 'whatever-1', 'new_password': 'Another-Str0ng-pass-987'}, format='json')
+        self.assertEqual(res.status_code, 400)
+        account.refresh_from_db()
+        self.assertFalse(account.has_usable_password())
+
+    def test_password_login_is_refused_for_a_google_only_owner_even_if_a_password_exists(self):
+        account, _ = self.google_owner()
+        account.set_password(PASSWORD)  # as if set from the database shell
+        account.save(update_fields=['password'])
+        res = APIClient().post('/api/auth/login/', {'email': BOSS, 'password': PASSWORD}, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.assertNotIn(ACCESS, res.cookies)
+
+    def test_an_owner_who_had_a_password_before_google_keeps_the_password_login(self):
+        second = User.objects.create_user(email='partner@example.com', password=PASSWORD, full_name='Partner')
+        UserRole.objects.create(user=second, role=self.owner_role)
+        self.add(second.email)
+        self.google_owner(second.email)
+        second.refresh_from_db()
+        self.assertFalse(second.google_only)  # the legacy exception: not made Google-only by signing in
+        self.assertEqual(APIClient().post('/api/auth/login/', {'email': second.email, 'password': PASSWORD},
+                                          format='json').status_code, 200)
+        new_password = 'Another-Str0ng-pass-987'
+        res = self.client.patch(f'/api/users/{second.id}/', {'password': new_password}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(APIClient().post('/api/auth/login/', {'email': second.email, 'password': new_password},
+                                          format='json').status_code, 200)
 
     def test_listing_then_removing_a_staff_email_leaves_the_staff_account_alone(self):
         staff = self.make_user(email='cashier@example.com', roles=[(self.cashier, self.dxb)])
