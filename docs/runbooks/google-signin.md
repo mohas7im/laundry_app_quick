@@ -66,8 +66,11 @@ OWNER_GOOGLE_EMAILS=<the owner's Google address>
 Then, as for every update of this app:
 
 1. Install the Python packages (this change adds `cryptography`): `pip install -r requirements.txt` in the venv.
-2. Run `python manage.py migrate` (adds two new tables, `owner_google_emails` and `audit_log`, and one new
-   column, `users.token_version`, which starts at 0 for everyone; nobody is logged out by the update).
+2. **Back up first, then migrate.** Take a full database dump: `pg_dump -Fc -f before-google-signin.dump <database>`,
+   check it with `pg_restore --list before-google-signin.dump`, and keep it off the server. Then run
+   `python manage.py migrate`. It adds three new tables (`owner_google_emails`, `owner_google_email_links` and
+   `audit_log`) and new columns on `users` (`token_version`, which starts at 0 for everyone, so nobody is logged out;
+   `google_only`; `google_email`).
 3. Restart the api container and rebuild the front end.
 
 ## Part 3: check
@@ -94,10 +97,13 @@ Then, as for every update of this app:
 **Rollback is switching it off**: remove the three `GOOGLE_OAUTH_*` lines and restart. Nothing is deleted; the owner
 list and the audit log stay in the database. Owner accounts made by Google sign-in have no password, so make sure
 another owner can still log in first.
-Do **not** reverse the database migration (`migrate accounts 0002`) as a rollback: it drops `owner_google_emails`
-and `audit_log` with their history (and the `token_version` column). If the tables must ever go, first export both
-(`pg_dump -Fc -t owner_google_emails -t audit_log`), check the file with `pg_restore --list`, and keep it with the
-backups; `pg_restore --data-only -d <database> <file>` puts the rows back after `migrate accounts 0003`.
+**Rolling the database back means restoring the full dump, never reversing the migration.** Do **not** run
+`migrate accounts 0002`: it drops the three new tables with their history, and the new `users` columns (the
+Google-only flags, the session versions, the email links). Restoring only some of those tables by hand leaves the
+owner list and the accounts out of step. If the update must be undone: stop the api, restore the dump from step 2 of the
+update with `pg_restore --clean --if-exists -d <database> before-google-signin.dump`, put the previous release back,
+start the api. Everything written after the dump (shop orders too) is lost, so do this only straight after a failed
+update; when the app itself is healthy, switch Google sign-in off instead (above).
 To rotate the secret: Clients page > the client > add a new secret, put it in the env files, restart, delete the old one.
 
 ## How it works (short)

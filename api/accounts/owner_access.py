@@ -39,6 +39,7 @@ Sign-in and removal lock the same list row, so one always finishes before the ot
 """
 from django.conf import settings
 from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
 
 from roles.models import Permission, Role, RolePermission, UserRole
 from roles.seed import ensure_owner_role
@@ -169,6 +170,23 @@ def remove_email(actor: User, entry: OwnerGoogleEmail) -> None:
     audit.record(actor, audit.OWNER_EMAIL_REMOVED, target=email, detail=detail)
 
 
+def revoke_entries_of_deleted_user(actor: User, user: User) -> None:
+    """
+    Call inside the transaction that deletes `user`. Takes every list entry that lets this user in off
+    the list (the entry holds the Google id, so it goes with its id): otherwise the same Google
+    account could sign in after the deletion and be given a fresh, active owner account. Putting the
+    email back on the list is then a decision an owner takes on the Owner access page.
+    """
+    emails = {user.email.strip().lower()}
+    emails.update(OwnerEmailLink.objects.filter(user=user).values_list('email', flat=True))
+    entries = OwnerGoogleEmail.objects.select_for_update().filter(Q(user=user) | Q(email__in=emails))
+    for entry in entries:
+        email = entry.email
+        entry.delete()
+        audit.record(actor, audit.OWNER_EMAIL_REMOVED, target=email,
+                     detail='Taken off the list: its user was deleted.')
+
+
 @transaction.atomic
 def owner_for_sign_in(claims: dict) -> User:
     """
@@ -201,10 +219,19 @@ def owner_for_sign_in(claims: dict) -> User:
     if user is None:
         owner_role = ensure_owner_role(Role, RolePermission, Permission)
         name = str(claims.get('name') or email)[:150]
-        user = User.objects.create_user(  # password None: no password login, ever (google_only)
-            email=email, password=None, full_name=name, google_only=True)
-        UserRole.objects.create(user=user, role=owner_role, branch=None)
-        audit.record(user, audit.OWNER_ACCOUNT_CREATED, target=email, detail='First Google sign-in.')
+        try:
+            with transaction.atomic():  # savepoint: a lost race must not poison the outer transaction
+                user = User.objects.create_user(  # password None: no password login, ever (google_only)
+                    email=email, password=None, full_name=name, google_only=True)
+                UserRole.objects.create(user=user, role=owner_role, branch=None)
+        except IntegrityError:
+            # the Users page made an account with this email a moment ago: take the one that won,
+            # locked, and hold it to the same rules as an account that was there before
+            user = User.objects.select_for_update().filter(email__iexact=email).first()
+            if user is None or not user.is_active or not is_owner_user(user):
+                raise SignInRefused(ACCOUNT, email) from None
+        else:
+            audit.record(user, audit.OWNER_ACCOUNT_CREATED, target=email, detail='First Google sign-in.')
     if not entry.google_sub or entry.user_id != user.pk:
         if not entry.google_sub:  # first successful sign-in: from now on only this Google account
             audit.record(user, audit.OWNER_GOOGLE_ENROLLED, target=email,
