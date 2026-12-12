@@ -41,9 +41,10 @@ a later change and is not part of this one.
   account is refused. Being on the list never gives the Owner role to an existing account.
 - The entry also remembers the user who signed in through it, so it follows that account even if the user's
   email is changed later on the Users page.
-- The user keeps the list email (`users.google_email`), which outlives the entry. Removing an email and adding it
-  again, also after the user's own email was changed, finds the same user (still switched off until an owner
-  switches it on) and never creates a second owner.
+- Every email a user signed in through is kept in `owner_google_email_links`, which outlives the entry. Removing
+  an email and adding it again, also after the user's own email was changed and for each address the same user
+  was listed under, finds the same user (still switched off until an owner switches it on) and never creates a
+  second owner. The Owner access page's "switched off" mark uses the same lookup as sign-in.
 - The account the first sign-in creates is Google-only (`users.google_only`): password login is refused for it,
   and no password can be set for it on the Users page, in "change password" or by the owner reset. Owners that
   already had a password are not Google-only (the rollout exception below).

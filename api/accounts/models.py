@@ -41,9 +41,6 @@ class User(AbstractBaseUser):
     # Password login is refused for it and no password can be set for it (login, Users page, owner
     # reset). Owners that already had a password before Google sign-in stay False (legacy exception).
     google_only = models.BooleanField(default=False, db_default=False)
-    # The owner-list email this user signs in through (lower case). It stays when the user's own
-    # email is changed or the list entry is removed, so adding the email again finds the same user.
-    google_email = models.CharField(max_length=254, blank=True, default='', db_default='')
     date_joined = models.DateTimeField(default=timezone.now, db_column='created_at')
 
     objects = UserManager()
@@ -94,10 +91,40 @@ class OwnerGoogleEmail(models.Model):
     def __str__(self):
         return self.email
 
+    def bound_user_id(self):
+        """The user this email stands for once someone signed in through it, else None: the entry's own user,
+        else the link kept from an earlier entry for the same email (removed and added again)."""
+        if self.user_id:
+            return self.user_id
+        return OwnerEmailLink.objects.filter(email=self.email).values_list('user_id', flat=True).first()
+
     def is_for(self, user) -> bool:
         """True if `user` signs in through this entry (or, before any sign-in, has its email)."""
-        return (self.user_id == user.pk or self.email == user.email.strip().lower()
-                or self.email == user.google_email)
+        bound = self.bound_user_id()
+        return bound == user.pk if bound else self.email == user.email.strip().lower()
+
+    def account_is_off(self) -> bool:
+        """True if the user this email lets in is switched off (found the way sign-in finds it)."""
+        bound = self.bound_user_id()
+        users = User.objects.filter(pk=bound) if bound else User.objects.filter(email__iexact=self.email)
+        return users.filter(is_active=False).exists()
+
+
+class OwnerEmailLink(models.Model):
+    """
+    Which user an owner-list email belongs to, kept for good (table `owner_google_email_links`).
+    Written at the first sign-in through an email and never removed with the list entry, so removing
+    an email and adding it again, also after the user's own email was changed, finds the same user
+    (still switched off until an owner switches it on) instead of creating a second owner.
+    One row per email; a user can have several (an owner whose email was changed and listed again).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(max_length=254, unique=True)  # lower case
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+
+    class Meta:
+        db_table = 'owner_google_email_links'
 
 
 class AuditLog(models.Model):
