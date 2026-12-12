@@ -3,6 +3,7 @@
 Plain-language notes for the owner, newest first. One block per go-live.
 
 ## Unreleased
+- Owner dashboard: Home, Sales, Customers, and Money tabs now show live shop figures in the approved Comfort+ design. The owner menu opens the normal shop view, access settings, and user passwords.
 - Users page (owner): the owner can edit every user's profile: username, name, email (optional), phone, roles and branches, active on or off, and set a password. Each change is recorded. Changing a username or roles signs that person out so the change applies at once.
 - New login page for everyone: an animated Comfort+ screen that fits one phone or laptop screen with no scrolling. Staff now sign in with a username (`admin`, `cashier`, `supervisor`, `driver`, `comfort`), taken from their current email. Email logins keep working as before, and email is now optional for staff. A new "Stay signed in" box keeps you signed in for 30 days; without it you are signed out after about 12 hours or when you close the browser. Browsers can now offer to save the password.
 - Forgot your password? Anyone can ask from the login page. A 6-digit code is emailed to the owner (never to the person asking), the owner gives it to them if they approve, and they choose a new password. The code works once and expires in 10 minutes. Every device is signed out when the password changes, and the reset is recorded. Setup of the email sending: `docs/runbooks/email.md`.
