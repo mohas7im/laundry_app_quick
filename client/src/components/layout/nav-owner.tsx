@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router"
-import { ShieldCheckIcon, type LucideIcon } from "lucide-react"
+import { KeyRoundIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react"
 
 import {
   SidebarGroup,
@@ -18,6 +18,7 @@ import { useAuth } from "@/lib/auth/use-auth"
  */
 const OWNER_PAGES: { name: string; link: string; icon: LucideIcon }[] = [
   { name: "Owner access", link: "/owner/access", icon: ShieldCheckIcon },
+  { name: "Users & passwords", link: "/owner/users", icon: KeyRoundIcon },
 ]
 
 export function NavOwner() {

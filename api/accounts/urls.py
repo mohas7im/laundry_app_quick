@@ -21,4 +21,7 @@ router = DefaultRouter(trailing_slash=True)
 router.register('users', views.StaffUserViewSet, basename='user')
 router.register('owner/google-emails', google_views.OwnerGoogleEmailViewSet, basename='owner-google-email')
 
-urlpatterns = router.urls
+urlpatterns = [
+    *router.urls,
+    path('owner/users/<uuid:user_id>/set-password/', views.OwnerSetPasswordView.as_view(), name='owner-set-password'),
+]
