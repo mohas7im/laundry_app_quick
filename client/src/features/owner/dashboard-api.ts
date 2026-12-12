@@ -2,26 +2,55 @@ import { baseApi } from "@/lib/api/base-api"
 import { ENDPOINTS } from "@/lib/api/endpoints"
 import type { Page } from "@/lib/api/http"
 
-export type CustomerGroup = "company" | "individual" | "lapsed" | "new"
-
+export type Period = "today" | "week" | "month"
+export type CustomerGroup = "company" | "individual" | "lapsed" | "new" | "debtors"
 export type SalesPeriod = {
+  from: string
+  until: string
   sales: string
   orders: number
+  customers: number
+  average_order: string
   paid: string
   pending: string
-  until: string
 }
-
-type Dashboard = {
+export type CustomerRow = {
+  id: string
+  name: string
+  customer_type: "company" | "individual"
+  phone: string
+  amount: string
+  date: string
+  days: number
+  bills: number
+  orders: number
+}
+export type Point = { date: string; sales: string }
+export type Dashboard = {
   as_of: string
-  periods: Record<"today" | "week" | "month" | "last_weekday", SalesPeriod>
+  periods: Record<Period | "last_weekday" | "last_week" | "last_month", SalesPeriod>
   collections: Record<"company" | "individual", { amount: string; bills: number }>
   customers: Record<"lapsed" | "new", number>
+  people: {
+    returning: number
+    new_last_month: number
+    lapsed_spend: string
+    new: CustomerRow[]
+    lapsed: CustomerRow[]
+    top: CustomerRow[]
+  }
+  receivables: { amount: string; customers: number; bills: number; aging: string[]; top: CustomerRow[] }
+  shop: { in_production: number; ready: number; stale: number; stale_paid: string }
+  charts: Record<Period, Point[]> & {
+    monthly: { date: string; amount: string }[]
+    projected: string
+    weekday_averages: string[]
+    best_day: Point
+    weekend_share: number
+    services: { name: string; amount: string; previous: string }[]
+    payments: { method: string; amount: string }[]
+  }
 }
-
-type CustomerRow = { id: string; name: string } & (
-  { amount: string; bills: number } | { date: string }
-)
 
 export const { useGetOwnerDashboardQuery, useGetDashboardCustomersQuery } = baseApi.injectEndpoints({
   endpoints: (build) => ({
