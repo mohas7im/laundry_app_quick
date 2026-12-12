@@ -28,6 +28,7 @@ export const ENDPOINTS = {
     googleStart: "/api/auth/google/start/",
   },
   owner: {
+    dashboard: crud("/api/owner/dashboard"),
     googleEmails: crud("/api/owner/google-emails"),
     setPassword: (userId: Id) => `/api/owner/users/${userId}/set-password/`,
   },
