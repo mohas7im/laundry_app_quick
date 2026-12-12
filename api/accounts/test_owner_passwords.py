@@ -61,6 +61,7 @@ class OwnerSetPasswordTests(Base):
         self.as_owner()
         self.assertEqual(self.set_password(self.staff).status_code, 200)
 
+        self.assertEqual(staff_client.get('/api/auth/me/').status_code, 401)        # the old access token is dead at once
         self.assertEqual(staff_client.post('/api/auth/refresh/').status_code, 401)  # the old refresh token is dead
         reuse = APIClient()
         reuse.cookies[REFRESH] = old_refresh
@@ -128,8 +129,10 @@ class OwnerSetPasswordTests(Base):
         elsewhere, _ = self.login(self.owner.email, PASSWORD)
         res = here.post(url(self.owner), {'new_password': NEW_PASSWORD}, format='json')
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(here.post('/api/auth/refresh/').status_code, 200)       # this device got a new pair
-        self.assertEqual(elsewhere.post('/api/auth/refresh/').status_code, 401)  # every other device is out
+        self.assertEqual(here.get('/api/auth/me/').status_code, 200)             # this device got a new pair
+        self.assertEqual(here.post('/api/auth/refresh/').status_code, 200)
+        self.assertEqual(elsewhere.get('/api/auth/me/').status_code, 401)        # every other device is out, now
+        self.assertEqual(elsewhere.post('/api/auth/refresh/').status_code, 401)
 
     def test_users_list_says_who_has_no_password(self):
         google_owner = User.objects.create_user(email='boss@example.com', password=None, full_name='The Boss')

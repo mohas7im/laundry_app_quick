@@ -4,9 +4,9 @@ The owner sets or resets another user's password ("Users & passwords" page).
 - Only the owner may do it (the view checks the Owner role in the database).
 - The new password goes through Django's password validators and is stored hashed.
   It is never returned, shown again or written to a log.
-- Afterwards every session of that user ends: their refresh tokens are blacklisted, so no
-  device can get a new access token. An access token already handed out stops within its
-  15-minute life (the same as after a password change or a deactivation today).
+- Afterwards every session of that user ends at once (tokens.revoke_all_sessions): their
+  token version is raised, so the access and refresh tokens they hold are refused from the
+  next request on, and their refresh tokens are blacklisted.
 - An owner account that signs in with Google only gets no password here: that would open
   a second way in to an account the owner chose to protect with Google.
 - Every set is one audit row: who did it, for whom, when. Never the password.
