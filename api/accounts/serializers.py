@@ -1,4 +1,4 @@
-from django.contrib.auth import authenticate
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -7,7 +7,7 @@ from rest_framework import serializers
 from branches.models import Branch, UserBranchAssignment
 from roles.models import OWNER_ROLE, Role, UserRole
 from .access import get_access, has_verified_email
-from .models import OwnerGoogleEmail, User, can_sign_in, has_listed_entry
+from .models import USERNAME_RE, OwnerGoogleEmail, User, can_sign_in, clean_username, has_listed_entry
 from .pins import PIN_RE, hash_pin, user_with_pin
 
 
@@ -28,7 +28,7 @@ class MeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'full_name', 'phone', 'is_owner', 'roles', 'permissions',
+        fields = ['id', 'username', 'email', 'full_name', 'phone', 'is_owner', 'roles', 'permissions',
                   'active_branch_id', 'branches', 'profile_complete', 'verified_email', 'date_joined', 'last_login']
         read_only_fields = fields
 
@@ -70,18 +70,15 @@ class MeSerializer(serializers.ModelSerializer):
 def find_login_user(identifier: str):
     """
     The user a login name stands for, or None.
-    - with an "@": that email (any case);
-    - without: a username, the part of the email before the "@" ("comfort" for comfort@comfort.ae).
-      It counts only if exactly one ACTIVE user's email starts with "<name>@"; two matches = nobody.
+    - a username (any case): the account with that username;
+    - an email (it has an "@"): the account with that email, so existing email logins keep working.
     """
     value = (identifier or '').strip().lower()
     if not value or len(value) > 254:
         return None
     if '@' in value:
         return User.objects.filter(email__iexact=value).first()
-    matches = list(User.objects.filter(is_active=True, email__istartswith=f'{value}@')[:2])
-    return matches[0] if len(matches) == 1 else None
-
+    return User.objects.filter(username__iexact=value).first()
 
 class LoginSerializer(serializers.Serializer):
     # Email or username. `email` is the older name of the same field and still accepted.
@@ -89,27 +86,30 @@ class LoginSerializer(serializers.Serializer):
     email = serializers.CharField(required=False, max_length=254)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     # "Stay signed in": ticked = 30-day refresh token kept by the browser, not ticked = 12 h, dropped on close
-    remember_me = serializers.BooleanField(required=False, default=False)
+    # Optional. Absent (the previous web app's login) = a persistent session, as before.
+    remember_me = serializers.BooleanField(required=False, default=True)
     # Optional: the branch used last time on this device. Ignored if no longer accessible.
     branch_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
         name = (attrs.get('username') or attrs.get('email') or '').strip()
         if not name:
-            raise serializers.ValidationError({'username': 'Enter your email or username.'}, code='required')
+            raise serializers.ValidationError({'username': 'Enter your username.'}, code='required')
         found = find_login_user(name)
-        # one wording for every failure (no such account, wrong password, switched off, Google-only,
-        # a username that fits two accounts): it never says whether an account exists
-        user = authenticate(
-            request=self.context.get('request'),
-            email=found.email if found else name.lower(),  # unknown name: still runs a password hash
-            password=attrs['password'],
-        )
-        if user is None or user.google_only:  # a Google-only owner never gets in with a password
-            raise serializers.ValidationError('Invalid email or password.', code='authorization')
+        # one wording for every failure (no such account, wrong password, switched off, Google-only):
+        # it never says whether an account exists. An unknown name still costs one password hash.
+        if found is None:
+            make_password(attrs['password'])
+            user = None
+        else:
+            ok = found.is_active and not found.google_only and found.check_password(attrs['password'])
+            user = found if ok else None
+        if user is None:
+            # the previous web app sends "email" and gets its old wording; the new one sends "username"
+            wording = 'Invalid username or password.' if attrs.get('username') else 'Invalid email or password.'
+            raise serializers.ValidationError(wording, code='authorization')
         attrs['user'] = user
         return attrs
-
 
 def _normalised_email(value: str) -> str:
     return value.strip().lower()
@@ -245,7 +245,7 @@ class StaffUserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'full_name', 'phone', 'is_active', 'password', 'pin', 'has_pin', 'has_password',
+        fields = ['id', 'username', 'email', 'full_name', 'phone', 'is_active', 'password', 'pin', 'has_pin', 'has_password',
                   'is_owner', 'roles', 'date_joined', 'last_login']
         read_only_fields = ['id', 'has_pin', 'has_password', 'is_owner', 'date_joined', 'last_login']
 
@@ -268,15 +268,29 @@ class StaffUserSerializer(serializers.ModelSerializer):
     def get_is_owner(self, user):
         return any(ur.branch_id is None and ur.role.is_owner_role for ur in user.user_roles.all())
 
+    def validate_username(self, value):
+        value = clean_username(value)
+        if not value:
+            return ''
+        if not USERNAME_RE.match(value):
+            raise serializers.ValidationError('Use letters, numbers, dots, dashes or underscores (up to 40).')
+        qs = User.objects.filter(username__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('This username is already taken.')
+        return value
+
     def validate_email(self, value):
-        value = value.strip().lower()
+        value = (value or '').strip().lower()
+        if not value:
+            return ''
         qs = User.objects.filter(email__iexact=value)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
             raise serializers.ValidationError('A user with this email already exists.')
         return value
-
     def validate_roles(self, value):
         if not value:
             raise serializers.ValidationError('Give the user at least one role.')
@@ -293,6 +307,10 @@ class StaffUserSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if self.instance is None and not attrs.get('username') and not attrs.get('email'):
+            raise serializers.ValidationError({'username': 'Enter a username.'})
+        if self.instance is not None and not attrs.get('username', self.instance.username) and not attrs.get('email', self.instance.email):
+            raise serializers.ValidationError({'username': 'A user needs a username or an email.'})
         password = attrs.get('password')
         if self.instance is None and not password:
             raise serializers.ValidationError({'password': 'Password is required.'})
@@ -300,7 +318,7 @@ class StaffUserSerializer(serializers.ModelSerializer):
             # an owner who signs in with Google only: a password would open a second way in
             raise serializers.ValidationError({'password': 'This owner signs in with Google and has no password.'})
         if password:
-            probe = self.instance or User(email=attrs.get('email', ''), full_name=attrs.get('full_name', ''))
+            probe = self.instance or User(username=attrs.get('username', ''), email=attrs.get('email', ''), full_name=attrs.get('full_name', ''))
             try:
                 validate_password(password, probe)
             except DjangoValidationError as e:

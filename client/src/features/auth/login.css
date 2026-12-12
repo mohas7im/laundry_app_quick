@@ -29,7 +29,7 @@
 
 .lg-card {
   width: min(1120px, 100%);
-  height: min(760px, 100%);
+  height: min(820px, 100%);
   display: grid;
   grid-template-columns: 1fr 1fr;
   background: #fff;
@@ -483,6 +483,74 @@
   outline-color: #fff;
 }
 
+/* ---------- stay signed in, links, forgot password ---------- */
+.lg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 clamp(10px, 2dvh, 18px);
+  font-size: 14px;
+  color: var(--lg-ink);
+  cursor: pointer;
+  min-height: 28px;
+}
+.lg-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--lg-navy);
+  cursor: pointer;
+}
+.lg-link {
+  display: block;
+  margin: clamp(8px, 1.6dvh, 14px) auto 0;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: #23539a;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lg-link:hover {
+  color: var(--lg-navy);
+}
+.lg-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 clamp(6px, 1.4dvh, 12px);
+  padding-left: 0;
+  text-decoration: none;
+}
+.lg-back svg {
+  width: 16px;
+  height: 16px;
+}
+.lg-note {
+  margin: 0 0 clamp(8px, 1.8dvh, 16px);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--lg-muted);
+}
+.lg-alert-ok {
+  border-color: #b7dcc3;
+  background: #effaf2;
+  color: #1b6b3a;
+}
+.lg-root button:focus-visible,
+.lg-root input[type="checkbox"]:focus-visible {
+  outline: 3px solid var(--lg-sky);
+  outline-offset: 2px;
+}
+@media (max-height: 760px) {
+  .lg-forgot .lg-note {
+    display: none;
+  }
+}
 /* ---------- compact desktop (short windows) ---------- */
 @media (min-width: 761px) and (max-height: 700px) {
   .lg-card {
@@ -599,5 +667,22 @@
   .lg-root *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* a message is showing: give it the room of the intro line, so the page still fits one screen */
+.lg-panel:has(.lg-alert) .lg-sub {
+  display: none;
+}
+.lg-panel:has(.lg-alert) .lg-alert {
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+@media (max-width: 760px) {
+  .lg-card:has(.lg-alert) .lg-visual {
+    flex-basis: clamp(84px, 15dvh, 130px);
+  }
+  .lg-card:has(.lg-alert) .lg-logo {
+    height: clamp(26px, 4.4dvh, 40px);
   }
 }

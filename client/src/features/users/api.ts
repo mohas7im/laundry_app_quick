@@ -14,6 +14,9 @@ export interface UserRoleRow {
 // Mirrors accounts.serializers.StaffUserSerializer
 export interface StaffUser {
   id: string
+  /** The main login. */
+  username: string
+  /** Optional for staff. */
   email: string
   full_name: string
   phone: string
@@ -29,6 +32,8 @@ export interface StaffUser {
 }
 
 export interface StaffUserInput {
+  username: string
+  /** Optional: empty is fine. */
   email: string
   full_name: string
   phone: string

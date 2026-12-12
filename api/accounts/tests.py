@@ -44,7 +44,7 @@ class AuthFlowTests(APITestCase):
         self.assertTrue(access['httponly'])
         self.assertTrue(refresh['httponly'])
         self.assertEqual(int(access['max-age']), 15 * 60)
-        self.assertEqual(int(refresh['max-age']), 7 * 24 * 60 * 60)
+        self.assertEqual(int(refresh['max-age']), 30 * 24 * 60 * 60)
         self.assertEqual(refresh['path'], '/api/auth/')
         self.assertIn('csrftoken', res.cookies)
 

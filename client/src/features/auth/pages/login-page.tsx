@@ -3,6 +3,7 @@ import { useState } from "react"
 import { APP_NAME } from "@/config/navigation"
 import { GoogleOwnerButton } from "../components/google-owner-button"
 import { LoginArt } from "../components/login-art"
+import { ForgotPasswordForm } from "../components/forgot-password-form"
 import { LoginForm } from "../components/login-form"
 import "../login.css"
 
@@ -13,6 +14,7 @@ import "../login.css"
  */
 export function LoginPage() {
   const [paused, setPaused] = useState(false)
+  const [forgot, setForgot] = useState(false)
 
   return (
     <div className="lg-root" data-paused={paused}>
@@ -43,16 +45,20 @@ export function LoginPage() {
         <section className="lg-panel">
           <img className="lg-logo" src="/comfort-logo.png" alt={APP_NAME} />
           <div className="lg-tag">Staff portal</div>
-          <h1 className="lg-title">Welcome back.</h1>
-          <p className="lg-sub">Sign in with the account provided by your shop owner.</p>
-          <LoginForm />
-          {/* only when the server has Google sign-in switched on */}
-          <GoogleOwnerButton />
-          <p className="lg-help">
-            Forgot your password?
-            <br />
-            <strong>Ask your shop owner to reset it.</strong>
-          </p>
+          <h1 className="lg-title">{forgot ? "Forgot password" : "Welcome back."}</h1>
+          {forgot ? (
+            <>
+              <p className="lg-sub">Reset your password with a code from the shop owner.</p>
+              <ForgotPasswordForm onBack={() => setForgot(false)} />
+            </>
+          ) : (
+            <>
+              <p className="lg-sub">Sign in with the account provided by your shop owner.</p>
+              <LoginForm onForgot={() => setForgot(true)} />
+              {/* only when the server has Google sign-in switched on */}
+              <GoogleOwnerButton />
+            </>
+          )}
         </section>
       </main>
     </div>

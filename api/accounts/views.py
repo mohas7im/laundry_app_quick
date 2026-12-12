@@ -174,7 +174,7 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
     """Users menu: view/create/edit/delete accounts. Only owners may change an owner's account."""
     serializer_class = StaffUserSerializer
     permission_classes = [menu_permission('users')]
-    search_fields = ['full_name', 'email', 'phone']
+    search_fields = ['full_name', 'username', 'email', 'phone']
 
     def get_queryset(self):
         return User.objects.prefetch_related('user_roles__role', 'user_roles__branch')
@@ -190,17 +190,37 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
         if is_owner_user(target) and not self.request._access.is_owner:
             raise exceptions.PermissionDenied('Only an owner can change an owner account.')
 
+    @staticmethod
+    def _snapshot(user):
+        roles = sorted((str(ur.role_id), str(ur.branch_id or '')) for ur in user.user_roles.all())
+        return {'username': user.username, 'email': user.email, 'full_name': user.full_name, 'phone': user.phone,
+                'is_active': user.is_active, 'roles': roles}
+
+    def perform_create(self, serializer):
+        user = serializer.save()
+        audit.record(self.request.user, audit.USER_UPDATED, target=user.audit_name, detail='User created.')
+
     def perform_update(self, serializer):
         self._guard_owner_target(serializer.instance)
+        before = self._snapshot(serializer.instance)
+        if ('username' in serializer.validated_data and serializer.validated_data['username'] != before['username']
+                and not self.request._access.is_owner):
+            raise exceptions.PermissionDenied('Only an owner can change a username.')
         was_active = serializer.instance.is_active
         user = serializer.save()
-        # Deactivated or password reset → end their sessions.
-        if (was_active and not user.is_active) or serializer.validated_data.get('password'):
+        user = self.get_queryset().get(pk=user.pk)  # fresh roles
+        after = self._snapshot(user)
+        changed = [k for k in after if after[k] != before[k]]
+        # a new username or new roles: the old sessions no longer describe this user
+        if (was_active and not user.is_active) or serializer.validated_data.get('password') or {'username', 'roles'} & set(changed):
             revoke_all_sessions(user)
+        if changed:
+            names = {'full_name': 'name', 'is_active': 'active', 'roles': 'roles/branches'}
+            audit.record(self.request.user, audit.USER_UPDATED, target=before['username'] or before['email'] or user.audit_name,
+                         detail='Changed: ' + ', '.join(names.get(k, k) for k in changed) + '.')
         if serializer.validated_data.get('password'):
-            audit.record(self.request.user, audit.USER_PASSWORD_SET, target=user.email,
+            audit.record(self.request.user, audit.USER_PASSWORD_SET, target=user.audit_name,
                          detail='Set on the Users form. Sessions ended.')
-
     def perform_destroy(self, instance):
         if instance.pk == self.request.user.pk:
             raise exceptions.ValidationError({'detail': "You can't delete your own account."}, code='not_allowed')

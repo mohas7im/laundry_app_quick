@@ -68,7 +68,7 @@ class ForgotPasswordView(APIView):
             if recipients:
                 code = codes.issue(user, EmailCode.RESET_PASSWORD, ', '.join(recipients))
                 sent = emails.send_reset_code(code, recipients, user.email, user.full_name)
-                audit.record(None, audit.PASSWORD_RESET_REQUESTED, target=user.email,
+                audit.record(None, audit.PASSWORD_RESET_REQUESTED, target=user.audit_name,
                              detail='Code sent to the owner.' if sent else 'Code could not be sent.')
         return BaseResult.ok(message=FORGOT_ANSWER).to_response()
 
@@ -99,7 +99,7 @@ class ResetPasswordView(APIView):
             user.set_password(data['new_password'])
             user.save(update_fields=['password'])
             revoke_all_sessions(user)  # token version up + refresh tokens blacklisted: every device logs in again
-            audit.record(user, audit.PASSWORD_RESET_DONE, target=user.email,
+            audit.record(user, audit.PASSWORD_RESET_DONE, target=user.audit_name,
                          detail='Reset with a code sent to the owner. Sessions ended.')
         return BaseResult.ok(message='Password changed. Log in with your new password.').to_response()
 
@@ -134,7 +134,7 @@ class OwnerEmailSendCodeView(APIView):
         if not emails.send_verify_code(code, email, request.user.full_name):
             return BaseResult.failure(ErrorCode.OPERATION_NOT_ALLOWED,
                                       'The email could not be sent. Try again later, or ask IT.').to_response()
-        audit.record(request.user, audit.OWNER_EMAIL_CODE_SENT, target=request.user.email)
+        audit.record(request.user, audit.OWNER_EMAIL_CODE_SENT, target=request.user.audit_name)
         return BaseResult.ok(message=f'A code was sent to {email}.').to_response()
 
 
@@ -152,6 +152,6 @@ class OwnerEmailVerifyView(APIView):
         user.verified_email = row.email
         user.email_verified_at = timezone.now()
         user.save(update_fields=['verified_email', 'email_verified_at'])
-        audit.record(user, audit.OWNER_EMAIL_VERIFIED, target=user.email, detail='Verified with a code.')
+        audit.record(user, audit.OWNER_EMAIL_VERIFIED, target=user.audit_name, detail='Verified with a code.')
         context = {'active_branch_id': _token_branch_id(request)}
         return BaseResult.ok(MeSerializer(user, context=context).data, 'Email verified.').to_response()
