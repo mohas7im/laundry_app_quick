@@ -31,12 +31,22 @@ a later change and is not part of this one.
   account's Google id (`sub`) on the entry; afterwards a different Google account that shows the same email is
   refused and logged. An email address can pass to another person, the id cannot. Removing the entry and adding
   it again clears the id, so an owner can deliberately let a new Google account take the email.
+- The first sign-in, which stores the Google id, needs more than `email_verified: true`. For an address from
+  another provider Google's claim can outlive a change of mailbox owner, so it is accepted only for a Gmail or
+  Googlemail address (Google runs the mailbox), or when the token's hosted domain (`hd`, Google Workspace)
+  equals the address's domain. Anything else is refused and logged. Once the id is stored, the id is what counts.
 - One owner user per Google email, for all branches. First sign-in creates the user with the Owner role and no
   password, so Google is its only way in.
 - If a user with that email already exists: an active owner is used as is; a staff account or a switched-off
   account is refused. Being on the list never gives the Owner role to an existing account.
 - The entry also remembers the user who signed in through it, so it follows that account even if the user's
   email is changed later on the Users page.
+- The user keeps the list email (`users.google_email`), which outlives the entry. Removing an email and adding it
+  again, also after the user's own email was changed, finds the same user (still switched off until an owner
+  switches it on) and never creates a second owner.
+- The account the first sign-in creates is Google-only (`users.google_only`): password login is refused for it,
+  and no password can be set for it on the Users page, in "change password" or by the owner reset. Owners that
+  already had a password are not Google-only (the rollout exception below).
 - Removing an email ends every session of that account at once (see "Ending sessions").
   An account that can only use Google is also switched off. Adding the email again does **not** switch it back
   on: an owner does that on the Users page. So the list alone can never revive an account that was switched off

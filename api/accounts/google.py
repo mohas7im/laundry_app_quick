@@ -15,6 +15,7 @@ import base64
 import functools
 import hashlib
 import hmac
+import http.client
 import json
 import secrets
 import urllib.error
@@ -116,7 +117,7 @@ def exchange_code(config: Config, code: str, verifier: str) -> str:
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             payload = json.load(response)
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError) as exc:  # e.g. IncompleteRead
         # no detail from the reply: it could repeat the code or the client secret
         raise GoogleSignInError(f'Google token exchange failed ({type(exc).__name__}).') from None
     id_token = payload.get('id_token') if isinstance(payload, dict) else None

@@ -75,7 +75,7 @@ class LoginSerializer(serializers.Serializer):
             email=attrs['email'].lower(),
             password=attrs['password'],
         )
-        if user is None:
+        if user is None or user.google_only:  # a Google-only owner never gets in with a password
             raise serializers.ValidationError('Invalid email or password.', code='authorization')
         attrs['user'] = user
         return attrs
@@ -90,6 +90,8 @@ class ChangePasswordSerializer(serializers.Serializer):
     new_password = serializers.CharField(write_only=True, trim_whitespace=False, min_length=8)
 
     def validate_current_password(self, value):
+        if self.context['request'].user.google_only:
+            raise serializers.ValidationError('This owner signs in with Google and has no password.')
         if not self.context['request'].user.check_password(value):
             raise serializers.ValidationError('Current password is incorrect.')
         return value
@@ -224,6 +226,8 @@ class StaffUserSerializer(serializers.ModelSerializer):
         password = attrs.get('password')
         if self.instance is None and not password:
             raise serializers.ValidationError({'password': 'Password is required.'})
+        if password and self.instance is not None and self.instance.google_only:
+            raise serializers.ValidationError({'password': 'This owner signs in with Google and has no password.'})
         if password:
             probe = self.instance or User(email=attrs.get('email', ''), full_name=attrs.get('full_name', ''))
             try:

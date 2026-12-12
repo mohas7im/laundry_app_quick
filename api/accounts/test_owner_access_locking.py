@@ -20,7 +20,7 @@ from .serializers import StaffUserSerializer
 from .tokens import build_tokens, revoke_all_sessions
 
 BOSS = 'boss@example.com'  # made-up addresses only
-CLAIMS = {'sub': '1234567890', 'email': BOSS, 'email_verified': True, 'name': 'The Boss'}
+CLAIMS = {'sub': '1234567890', 'email': BOSS, 'email_verified': True, 'name': 'The Boss', 'hd': 'example.com'}
 
 
 class OwnerListLockTests(TransactionTestCase):
