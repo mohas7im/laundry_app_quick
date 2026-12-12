@@ -147,11 +147,18 @@ def branch_permission(*codes):
     return HasBranchPermission
 
 
-class IsOwner(permissions.BasePermission):
+PROFILE_INCOMPLETE_MESSAGE = 'Your profile is not complete. Verify your email to open the owner pages.'
+
+
+def has_verified_email(user) -> bool:
+    """True once the user proved they read their email (a code, accounts/codes.py)."""
+    return bool(user.verified_email and user.email_verified_at)
+
+
+class IsOwnerRole(permissions.BasePermission):
     """
-    The business owner only (the owner's reports). The user must hold the Owner role
-    organization-wide. Checked against the database, not the token, and nothing else
-    opens it: no other role, no permission code, no flag on the account.
+    The user holds the Owner role organization-wide (database, not the token), verified or not.
+    Only for the steps that complete the owner's profile; every owner page uses IsOwner.
     """
 
     message = 'Only the owner can see this.'
@@ -162,6 +169,21 @@ class IsOwner(permissions.BasePermission):
         if not hasattr(request, '_access'):
             request._access = get_access(request.user)
         return request._access.is_owner
+
+
+class IsOwner(IsOwnerRole):
+    """
+    The business owner only (the owner's reports, Owner access, Users & passwords). The user must hold the
+    Owner role organization-wide, and have verified their email. Checked against the database, not the token,
+    and nothing else opens it: no other role, no permission code, no flag on the account.
+    """
+
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+        if not has_verified_email(request.user):
+            raise exceptions.PermissionDenied(PROFILE_INCOMPLETE_MESSAGE, code='profile_incomplete')
+        return True
 
 
 METHOD_ACTIONS = {

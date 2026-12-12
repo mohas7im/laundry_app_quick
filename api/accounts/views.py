@@ -27,7 +27,7 @@ from .serializers import (
     is_owner_user,
     other_active_owner_exists,
 )
-from .tokens import build_tokens, revoke_all_sessions, token_is_current
+from .tokens import build_tokens, remember_of, revoke_all_sessions, token_is_current
 
 
 def _auth_response(request, message, user, refresh, access_token, access, active):
@@ -76,7 +76,8 @@ class LoginView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data['user']
 
-        tokens = build_tokens(user, serializer.validated_data.get('branch_id'))
+        tokens = build_tokens(user, serializer.validated_data.get('branch_id'),
+                              remember=serializer.validated_data['remember_me'])
         update_last_login(None, user)
         return _auth_response(request, 'Logged in successfully.', user, *tokens)
 
@@ -104,7 +105,7 @@ class RefreshView(APIView):
             return self._reject()
 
         old.blacklist()
-        refresh, access_token, _, active = build_tokens(user, old.get('active_branch_id'))
+        refresh, access_token, _, active = build_tokens(user, old.get('active_branch_id'), remember=remember_of(old))
         get_token(request)
         data = {'active_branch_id': str(active.branch.id) if active else None}
         response = BaseResult.ok(data, 'Token refreshed.').to_response()
@@ -129,7 +130,7 @@ class SwitchBranchView(APIView):
             return BaseResult.failure(ErrorCode.PERMISSION_DENIED, 'You do not have access to this branch.').to_response()
 
         _blacklist_cookie_refresh(request)
-        tokens = build_tokens(request.user, branch_id)
+        tokens = build_tokens(request.user, branch_id, remember=remember_of(request.auth))
         return _auth_response(request, 'Branch switched.', request.user, *tokens)
 
 
@@ -164,7 +165,7 @@ class ChangePasswordView(APIView):
 
         # Log out other devices, then issue a fresh pair for this session (same branch).
         revoke_all_sessions(request.user)
-        refresh, access_token, _, _ = build_tokens(request.user, _token_branch_id(request))
+        refresh, access_token, _, _ = build_tokens(request.user, _token_branch_id(request), remember=remember_of(request.auth))
         response = BaseResult.ok(message='Password changed.').to_response()
         return set_auth_cookies(response, access_token, refresh)
 
@@ -232,6 +233,6 @@ class OwnerSetPasswordView(APIView):
         response = BaseResult.ok(message=f'Password set. {target.full_name} must log in again.').to_response()
         if target.pk == request.user.pk:
             # the owner's own password: other devices are logged out, this one gets a fresh pair
-            refresh, access_token, _, _ = build_tokens(target, _token_branch_id(request))
+            refresh, access_token, _, _ = build_tokens(target, _token_branch_id(request), remember=remember_of(request.auth))
             response = set_auth_cookies(response, access_token, refresh)
         return response

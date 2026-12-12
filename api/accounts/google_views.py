@@ -12,13 +12,14 @@ from django.contrib.auth.models import update_last_login
 from django.db import transaction
 from django.http import HttpResponseRedirect
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from rest_framework import exceptions, mixins, permissions, viewsets
 from rest_framework.views import APIView
 
 from common.drf import ResultViewSetMixin
 from common.results import BaseResult, ErrorCode
 from . import audit, google, owner_access
-from .access import IsOwner
+from .access import IsOwner, has_verified_email
 from .cookies import set_auth_cookies
 from .models import OwnerGoogleEmail
 from .serializers import OwnerGoogleEmailSerializer
@@ -105,6 +106,10 @@ class GoogleCallbackView(APIView):
             with transaction.atomic():
                 user = owner_access.owner_for_sign_in(claims)
                 refresh, access_token, _, _ = build_tokens(user)
+                if not has_verified_email(user):  # Google vouched for this address: no code needed
+                    user.verified_email = owner_access.normalize(claims['email'])
+                    user.email_verified_at = timezone.now()
+                    user.save(update_fields=['verified_email', 'email_verified_at'])
                 update_last_login(None, user)
                 audit.record(user, audit.OWNER_SIGNED_IN, target=user.email)
         except google.GoogleSignInError as exc:

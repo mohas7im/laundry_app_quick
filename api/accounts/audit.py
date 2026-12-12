@@ -14,6 +14,10 @@ OWNER_GOOGLE_ENROLLED = 'owner_google.enrolled'  # the entry is now tied to one 
 OWNER_ACCOUNT_CREATED = 'owner_google.account_created'
 OWNER_SIGNED_IN = 'owner_google.signed_in'
 OWNER_SIGN_IN_REFUSED = 'owner_google.refused'
+OWNER_EMAIL_CODE_SENT = 'owner_email.code_sent'  # an owner asked for the code that verifies their email
+OWNER_EMAIL_VERIFIED = 'owner_email.verified'
+PASSWORD_RESET_REQUESTED = 'password_reset.requested'  # target = the account; the code went to the owner
+PASSWORD_RESET_DONE = 'password_reset.done'            # the account's password was reset with that code
 USER_PASSWORD_SET = 'user.password_set'          # by someone else (the owner, or the Users form); never the password
 
 

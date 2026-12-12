@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from branches.models import Branch, UserBranchAssignment
 from roles.models import OWNER_ROLE, Role, UserRole
-from .access import get_access
+from .access import get_access, has_verified_email
 from .models import OwnerGoogleEmail, User, can_sign_in, has_listed_entry
 from .pins import PIN_RE, hash_pin, user_with_pin
 
@@ -23,12 +23,17 @@ class MeSerializer(serializers.ModelSerializer):
     permissions = serializers.SerializerMethodField()
     active_branch_id = serializers.SerializerMethodField()
     branches = serializers.SerializerMethodField()
+    # False for an owner who has not verified their email yet: owner pages stay closed (accounts/access.py)
+    profile_complete = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = ['id', 'email', 'full_name', 'phone', 'is_owner', 'roles', 'permissions',
-                  'active_branch_id', 'branches', 'date_joined', 'last_login']
+                  'active_branch_id', 'branches', 'profile_complete', 'verified_email', 'date_joined', 'last_login']
         read_only_fields = fields
+
+    def get_profile_complete(self, user):
+        return has_verified_email(user) or not self._access(user).is_owner
 
     def _access(self, user):
         if 'access' not in self.context:
@@ -62,22 +67,73 @@ class MeSerializer(serializers.ModelSerializer):
         ]
 
 
+def find_login_user(identifier: str):
+    """
+    The user a login name stands for, or None.
+    - with an "@": that email (any case);
+    - without: a username, the part of the email before the "@" ("comfort" for comfort@comfort.ae).
+      It counts only if exactly one ACTIVE user's email starts with "<name>@"; two matches = nobody.
+    """
+    value = (identifier or '').strip().lower()
+    if not value or len(value) > 254:
+        return None
+    if '@' in value:
+        return User.objects.filter(email__iexact=value).first()
+    matches = list(User.objects.filter(is_active=True, email__istartswith=f'{value}@')[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
 class LoginSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    # Email or username. `email` is the older name of the same field and still accepted.
+    username = serializers.CharField(required=False, max_length=254)
+    email = serializers.CharField(required=False, max_length=254)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    # "Stay signed in": ticked = 30-day refresh token kept by the browser, not ticked = 12 h, dropped on close
+    remember_me = serializers.BooleanField(required=False, default=False)
     # Optional: the branch used last time on this device. Ignored if no longer accessible.
     branch_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
+        name = (attrs.get('username') or attrs.get('email') or '').strip()
+        if not name:
+            raise serializers.ValidationError({'username': 'Enter your email or username.'}, code='required')
+        found = find_login_user(name)
+        # one wording for every failure (no such account, wrong password, switched off, Google-only,
+        # a username that fits two accounts): it never says whether an account exists
         user = authenticate(
             request=self.context.get('request'),
-            email=attrs['email'].lower(),
+            email=found.email if found else name.lower(),  # unknown name: still runs a password hash
             password=attrs['password'],
         )
         if user is None or user.google_only:  # a Google-only owner never gets in with a password
             raise serializers.ValidationError('Invalid email or password.', code='authorization')
         attrs['user'] = user
         return attrs
+
+
+def _normalised_email(value: str) -> str:
+    return value.strip().lower()
+
+
+class ForgotPasswordSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=254)
+
+
+class ResetPasswordSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=254)
+    code = serializers.CharField(max_length=12)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+
+
+class OwnerEmailSendSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+
+    def validate_email(self, value):
+        return _normalised_email(value)
+
+
+class OwnerEmailVerifySerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=12)
 
 
 class SwitchBranchSerializer(serializers.Serializer):

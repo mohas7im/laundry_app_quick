@@ -41,6 +41,11 @@ class User(AbstractBaseUser):
     # Password login is refused for it and no password can be set for it (login, Users page, owner
     # reset). Owners that already had a password before Google sign-in stay False (legacy exception).
     google_only = models.BooleanField(default=False, db_default=False)
+    # Owner profile: an address whose owner proved they read it (a 6-digit code, accounts/codes.py).
+    # An owner without it has an incomplete profile: owner-only pages stay closed (accounts/access.py).
+    # Password-reset codes also go to the owners' verified addresses.
+    verified_email = models.EmailField(max_length=254, blank=True, default='', db_default='')
+    email_verified_at = models.DateTimeField(null=True, blank=True)
     date_joined = models.DateTimeField(default=timezone.now, db_column='created_at')
 
     objects = UserManager()
@@ -149,6 +154,31 @@ def can_sign_in(user) -> bool:
     if user.google_only:
         return has_listed_entry(user)
     return user.has_usable_password() or has_listed_entry(user)
+
+
+class EmailCode(models.Model):
+    """
+    A 6-digit code sent by email (table `email_codes`): verify an owner's email, or reset a password.
+    Only a hash of the code is stored (accounts/codes.py). A code works once, for 10 minutes, and dies
+    after 5 wrong tries. Never holds the code itself.
+    """
+
+    VERIFY_EMAIL = 'verify_email'
+    RESET_PASSWORD = 'reset_password'
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    purpose = models.CharField(max_length=20)
+    code_hash = models.CharField(max_length=64)
+    # verify_email: the address being verified. reset_password: where the code was sent (display only)
+    email = models.CharField(max_length=254, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'email_codes'
+        indexes = [models.Index(fields=['user', 'purpose', '-created_at'], name='email_codes_user_purpose_ix')]
 
 
 class AuditLog(models.Model):
