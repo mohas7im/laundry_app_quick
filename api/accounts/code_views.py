@@ -16,7 +16,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 
 from common.results import BaseResult, ErrorCode
-from . import audit, codes, emails
+from . import audit, codes, emails, owner_access
 from .access import IsOwnerRole
 from .models import EmailCode, User
 from .serializers import (
@@ -147,13 +147,21 @@ class OwnerEmailVerifyView(APIView):
     def post(self, request):
         serializer = OwnerEmailVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        row = codes.check(request.user, EmailCode.VERIFY_EMAIL, serializer.validated_data['code'])
+        owner_access.ensure_seeded()
+        user = request.user
+        with transaction.atomic():
+            row = codes.check(user, EmailCode.VERIFY_EMAIL, serializer.validated_data['code'])
+            if row is not None:
+                if not owner_access.link_verified_email(user, row.email):
+                    return BaseResult.failure(
+                        ErrorCode.OPERATION_NOT_ALLOWED,
+                        'This email is already linked to another account. Use a different address or contact IT.',
+                    ).to_response(status=409)
+                user.verified_email = row.email
+                user.email_verified_at = timezone.now()
+                user.save(update_fields=['verified_email', 'email_verified_at'])
+                audit.record(user, audit.OWNER_EMAIL_VERIFIED, target=user.audit_name, detail='Verified with a code.')
         if row is None:
             raise serializers.ValidationError({'code': BAD_CODE})
-        user = request.user
-        user.verified_email = row.email
-        user.email_verified_at = timezone.now()
-        user.save(update_fields=['verified_email', 'email_verified_at'])
-        audit.record(user, audit.OWNER_EMAIL_VERIFIED, target=user.audit_name, detail='Verified with a code.')
         context = {'active_branch_id': _token_branch_id(request)}
         return BaseResult.ok(MeSerializer(user, context=context).data, 'Email verified.').to_response()

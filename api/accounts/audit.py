@@ -16,6 +16,8 @@ OWNER_SIGNED_IN = 'owner_google.signed_in'
 OWNER_SIGN_IN_REFUSED = 'owner_google.refused'
 OWNER_EMAIL_CODE_SENT = 'owner_email.code_sent'  # an owner asked for the code that verifies their email
 OWNER_EMAIL_VERIFIED = 'owner_email.verified'
+OWNER_EMAIL_LINKED = 'owner_email.linked'
+OWNER_EMAIL_LINK_CONFLICT = 'owner_email.link_conflict'
 PASSWORD_RESET_REQUESTED = 'password_reset.requested'  # target = the account; the code went to the owner
 PASSWORD_RESET_DONE = 'password_reset.done'            # the account's password was reset with that code
 USER_UPDATED = 'user.updated'                    # a field of a user changed on the Users page (names only, no values of secrets)
