@@ -17,6 +17,12 @@ cookie for 10 minutes; the callback checks `state`, swaps the code for an ID tok
 the token's signature, issuer, audience, expiry and nonce. Only `email_verified: true` is accepted.
 On success the app sets its normal login cookies, so everything after sign-in is unchanged.
 
+**Accounts (decided by the owner, 12 Dec 2026).** The shop keeps its own accounts (Admin, Supervisor, Cashier,
+Driver) with email and password. The boss's Google account is a separate user, not the shop's Admin account: it
+gets every permission through the Owner role, and only Owner-role users reach the owner pages (Owner access,
+Users & passwords). The existing "Admin" account is not assumed to be the owner. Splitting the roles further is
+a later change and is not part of this one.
+
 **Who gets in** (`api/accounts/owner_access.py`).
 - The list is the table `owner_google_emails`. `OWNER_GOOGLE_EMAILS` (env) is copied into it once, on first use,
   under a database lock so two first requests cannot both do it; not at all if an owner already started the list

@@ -8,7 +8,11 @@ Until this is done nothing changes: the login page shows no Google button and st
 - The login page shows **Owner: Sign in with Google** under the normal form.
 - Only Google accounts on the owner list get in. The list starts with the address(es) you put in
   `OWNER_GOOGLE_EMAILS`; after that the owner changes it in the app (sidebar: Owner > Owner access).
-- Staff keep their email and password login.
+- Staff keep their email and password login. The shop's own accounts (Admin, Supervisor, Cashier, Driver) are
+  unchanged and separate from the boss's Google account.
+- The first Google sign-in creates a separate user for the boss with the **Owner** role (every permission). It does
+  not turn the shop's "Admin" account into an owner. Only Owner-role users see the Owner section (Owner access,
+  Users & passwords).
 
 ## Part 1: Google Cloud Console (once)
 
