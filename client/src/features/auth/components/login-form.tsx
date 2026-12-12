@@ -28,6 +28,8 @@ function googleSignInError(reason: string | null): string | null {
       return "This Google account is not on the owner list. Ask the owner to add it."
     case "unverified":
       return "Google has not verified this email address yet. Verify it with Google, then try again."
+    case "other_google":
+      return "This email is on the owner list for a different Google account. Ask the owner to remove it and add it again."
     case "account":
       return "This email belongs to a staff account, or to an account that is switched off. Ask the owner."
     default:

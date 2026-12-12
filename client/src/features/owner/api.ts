@@ -16,6 +16,11 @@ export interface OwnerEmail {
    * Being on the list never switches an account on: an owner does that on the Users page.
    */
   account_off: boolean
+  /**
+   * Someone has signed in with this email. From then on only that Google account is accepted
+   * for it; removing the email and adding it again starts fresh.
+   */
+  enrolled: boolean
 }
 
 export const ownerApi = baseApi.injectEndpoints({

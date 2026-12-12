@@ -35,6 +35,7 @@ export function OwnerAccessPage() {
             {row.original.email}
             {row.original.is_you && <Badge variant="secondary">You</Badge>}
             {row.original.account_off && <Badge variant="outline">Account switched off</Badge>}
+            {!row.original.enrolled && <Badge variant="outline">Not signed in yet</Badge>}
           </span>
         ),
       },
@@ -165,7 +166,7 @@ function AddEmailForm() {
         ) : (
           <FieldDescription>
             Only add people you trust with the whole business. They sign in with "Owner: Sign in with Google" on the
-            login page.
+            login page. The first Google account that signs in with an email is the only one accepted for it.
           </FieldDescription>
         )}
       </Field>
