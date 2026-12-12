@@ -1,7 +1,7 @@
 import type { ComponentType } from "react"
 import { createBrowserRouter } from "react-router"
 
-import { FullPageSpinner, RequireAuth, RequireGuest, RequireOwner, RequirePermission } from "@/components/auth/route-guards"
+import { DashboardEntry, FullPageSpinner, RequireAuth, RequireGuest, RequireOwner, RequirePermission } from "@/components/auth/route-guards"
 import { AppLayout } from "@/components/layout/app-layout"
 import { LoginPage } from "@/features/auth/pages/login-page"
 import { LOGIN_PATH } from "@/lib/auth/session"
@@ -35,7 +35,7 @@ export const router = createBrowserRouter([
         children: [
           {
             index: true,
-            lazy: lazyPage(() => import("@/features/dashboard/pages/dashboard-page"), (m) => m.DashboardPage),
+            element: <DashboardEntry />,
           },
 
           // counter
@@ -244,6 +244,10 @@ export const router = createBrowserRouter([
           {
             element: <RequireOwner />,
             children: [
+              {
+                path: "owner/dashboard",
+                lazy: lazyPage(() => import("@/features/owner/pages/owner-dashboard-page"), (m) => m.OwnerDashboardPage),
+              },
               {
                 path: "owner/access",
                 lazy: lazyPage(() => import("@/features/owner/pages/owner-access-page"), (m) => m.OwnerAccessPage),

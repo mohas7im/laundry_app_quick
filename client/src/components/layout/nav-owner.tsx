@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router"
-import { KeyRoundIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react"
+import { KeyRoundIcon, LayoutDashboardIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react"
 
 import {
   SidebarGroup,
@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth/use-auth"
  * The API checks the Owner role again on every call.
  */
 const OWNER_PAGES: { name: string; link: string; icon: LucideIcon }[] = [
+  { name: "Owner dashboard", link: "/owner/dashboard", icon: LayoutDashboardIcon },
   { name: "Owner access", link: "/owner/access", icon: ShieldCheckIcon },
   { name: "Users & passwords", link: "/owner/users", icon: KeyRoundIcon },
 ]
