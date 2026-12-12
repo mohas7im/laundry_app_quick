@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import audit, codes
-from .models import AuditLog, EmailCode, User
+from .models import AuditLog, EmailCode, OwnerGoogleEmail, User
 from .test_management import PASSWORD, Base
 from .tests import ACCESS, REFRESH, body
 
@@ -271,6 +271,14 @@ class ForgotPasswordTests(Base):
         self.assertIn('owner@shop.com', mail.outbox[0].body)
 
     def test_without_a_verified_owner_it_goes_to_the_first_settings_email(self):
+        self.forgot('cashier')
+        self.assertEqual(mail.outbox[0].to, ['fallback@gmail.com'])
+
+    def test_a_removed_bootstrap_address_gets_no_codes(self):
+        OwnerGoogleEmail.objects.create(email='someone-else@gmail.com')  # the owner list exists, without fallback@gmail.com
+        self.forgot('cashier')
+        self.assertEqual(len(mail.outbox), 0)
+        OwnerGoogleEmail.objects.create(email='fallback@gmail.com')
         self.forgot('cashier')
         self.assertEqual(mail.outbox[0].to, ['fallback@gmail.com'])
 

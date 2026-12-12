@@ -17,7 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from roles.models import OWNER_ROLE, UserRole
-from .models import EmailCode, User
+from .models import EmailCode, OwnerGoogleEmail, User
 
 CODE_LIFETIME = timedelta(minutes=10)
 MAX_ATTEMPTS = 5
@@ -85,4 +85,16 @@ def reset_recipients(target: User) -> list[str]:
     found = sorted({o.verified_email for o in active_owners().exclude(verified_email='') if o.email_verified_at})
     if found:
         return found
-    return list(settings.OWNER_GOOGLE_EMAILS[:1])
+    return _bootstrap_address()
+
+def _bootstrap_address() -> list[str]:
+    """
+    The first address in OWNER_GOOGLE_EMAILS (server settings), used while no owner has a verified email.
+    Once the owner list (Owner access page) exists, the address must still be on it: removing it there
+    also removes its right to receive reset codes.
+    """
+    first = [e.strip().lower() for e in settings.OWNER_GOOGLE_EMAILS[:1]]
+    if not first:
+        return []
+    listed = set(OwnerGoogleEmail.objects.values_list('email', flat=True))
+    return first if not listed or first[0] in listed else []
