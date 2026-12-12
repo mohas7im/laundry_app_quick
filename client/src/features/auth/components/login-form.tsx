@@ -30,6 +30,8 @@ function googleSignInError(reason: string | null): string | null {
       return "Google has not verified this email address yet. Verify it with Google, then try again."
     case "other_google":
       return "This email is on the owner list for a different Google account. Ask the owner to remove it and add it again."
+    case "not_authoritative":
+      return "Google cannot confirm this address for a first sign-in. Use a Gmail address or an address of your own Google Workspace domain."
     case "account":
       return "This email belongs to a staff account, or to an account that is switched off. Ask the owner."
     default:
