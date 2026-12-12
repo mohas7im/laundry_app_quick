@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import audit, codes, owner_access
-from .models import AuditLog, EmailCode, OwnerGoogleEmail, User
+from .models import AuditLog, EmailCode, OwnerEmailLink, OwnerGoogleEmail, User
 from .test_management import PASSWORD, Base
 from .tests import ACCESS, REFRESH, body
 
@@ -264,7 +264,7 @@ class OwnerEmailVerifyTests(Base):
         res = self.client.get('/api/auth/owner-email/')
         self.assertEqual(body(res)['suggested_email'], OWNER_INBOX)
 
-    def test_send_then_verify(self):
+    def test_send_then_verify_keeps_legacy_email_login(self):
         res = self.client.post('/api/auth/owner-email/send-code/', {'email': OWNER_INBOX}, format='json')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(mail.outbox), 1)
@@ -278,6 +278,45 @@ class OwnerEmailVerifyTests(Base):
         self.assertEqual(self.owner.verified_email, OWNER_INBOX)
         self.assertIsNotNone(self.owner.email_verified_at)
         self.assertTrue(AuditLog.objects.filter(action=audit.OWNER_EMAIL_VERIFIED).exists())
+
+        res = login(APIClient(), email=self.owner.email)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(body(res)['id'], str(self.owner.pk))
+        self.assertTrue(body(res)['profile_complete'])
+        self.assertIn(ACCESS, res.cookies)
+
+    def test_an_email_linked_to_another_owner_is_rejected_and_audited(self):
+        other = self.make_user(email='other-owner@example.com', roles=[(self.owner_role, None)])
+        link = OwnerEmailLink.objects.create(email=OWNER_INBOX, user=other)
+        entry = OwnerGoogleEmail.objects.create(email=OWNER_INBOX, user=other, google_sub='existing-google-id')
+
+        for entry_user in (other, None):  # current entry, then an entry re-added with only the durable link
+            with self.subTest(entry_user=entry_user):
+                entry.user = entry_user
+                entry.google_sub = 'existing-google-id' if entry_user else ''
+                entry.save(update_fields=['user', 'google_sub'])
+                self.client.post('/api/auth/owner-email/send-code/', {'email': OWNER_INBOX}, format='json')
+                res = self.client.post('/api/auth/owner-email/verify/', {'code': code_from_outbox()}, format='json')
+                self.assertEqual(res.status_code, 409)
+                self.assertIn('already linked to another account', res.data['message'])
+                self.owner.refresh_from_db()
+                self.assertEqual(self.owner.verified_email, '')
+                entry.refresh_from_db()
+                self.assertEqual(entry.user, entry_user)
+                self.assertEqual(entry.google_sub, 'existing-google-id' if entry_user else '')
+                link.refresh_from_db()
+                self.assertEqual(link.user, other)
+        self.assertEqual(AuditLog.objects.filter(
+            actor=self.owner, action=audit.OWNER_EMAIL_LINK_CONFLICT, target=OWNER_INBOX).count(), 2)
+
+    def test_an_unlisted_address_can_be_verified_without_google_access(self):
+        email = 'unlisted@gmail.com'
+        self.client.post('/api/auth/owner-email/send-code/', {'email': email}, format='json')
+        res = self.client.post('/api/auth/owner-email/verify/', {'code': code_from_outbox()}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(body(res)['profile_complete'])
+        self.assertFalse(OwnerGoogleEmail.objects.filter(email=email).exists())
+        self.assertFalse(OwnerEmailLink.objects.filter(email=email).exists())
 
     def test_a_wrong_code_does_not_verify(self):
         self.client.post('/api/auth/owner-email/send-code/', {'email': OWNER_INBOX}, format='json')

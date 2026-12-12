@@ -133,8 +133,8 @@ class OwnerGoogleEmail(models.Model):
     # only that Google account gets in: an email address can pass to someone else, the id cannot.
     # '' = nobody has signed in with it yet. Removing the entry and adding it again clears it.
     google_sub = models.CharField(max_length=255, blank=True)
-    # The owner account that signs in through this entry, set at that first sign-in. The entry
-    # follows this user, not the email text: the user's email can be changed later on the Users page.
+    # The owner account linked by email verification or first Google sign-in. This link survives
+    # changes to the user's email on the Users page.
     user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     # empty = put there by the server settings (OWNER_GOOGLE_EMAILS), not by a person
     added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
@@ -153,8 +153,7 @@ class OwnerGoogleEmail(models.Model):
         return self.email
 
     def bound_user_id(self):
-        """The user this email stands for once someone signed in through it, else None: the entry's own user,
-        else the link kept from an earlier entry for the same email (removed and added again)."""
+        """The entry's linked user, or the durable link kept from an earlier entry for this email."""
         if self.user_id:
             return self.user_id
         return OwnerEmailLink.objects.filter(email=self.email).values_list('user_id', flat=True).first()
@@ -174,8 +173,8 @@ class OwnerGoogleEmail(models.Model):
 class OwnerEmailLink(models.Model):
     """
     Which user an owner-list email belongs to, kept for good (table `owner_google_email_links`).
-    Written at the first sign-in through an email and never removed with the list entry, so removing
-    an email and adding it again, also after the user's own email was changed, finds the same user
+    Set by email verification or first Google sign-in and kept after the list entry is removed.
+    Adding the email again, even after the user's own email has changed, finds the same user
     (still switched off until an owner switches it on) instead of creating a second owner.
     One row per email; a user can have several (an owner whose email was changed and listed again).
     """
