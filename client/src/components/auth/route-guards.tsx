@@ -1,4 +1,5 @@
 import { LoaderIcon } from "lucide-react"
+import { lazy, Suspense } from "react"
 import { Navigate, Outlet, useLocation } from "react-router"
 
 import { ProfileIncomplete } from "@/features/owner/components/owner-email-verify"
@@ -34,6 +35,18 @@ export function RequireGuest() {
   if (status === "loading") return <FullPageSpinner />
   if (status === "authenticated") return <Navigate to="/" replace />
   return <Outlet />
+}
+
+const StaffDashboard = lazy(async () => {
+  const { DashboardPage } = await import("@/features/dashboard/pages/dashboard-page")
+  return { default: DashboardPage }
+})
+
+/** Owners land on their business-wide dashboard when entering at the app root. */
+export function DashboardEntry() {
+  const { user } = useAuth()
+  if (user?.is_owner) return <Navigate to="/owner/dashboard" replace />
+  return <Suspense fallback={<FullPageSpinner />}><StaffDashboard /></Suspense>
 }
 
 /** Users with this permission only; others go to the dashboard. */

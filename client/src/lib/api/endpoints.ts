@@ -34,6 +34,7 @@ export const ENDPOINTS = {
     ownerEmailVerify: "/api/auth/owner-email/verify/",
   },
   owner: {
+    dashboard: crud("/api/owner/dashboard"),
     googleEmails: crud("/api/owner/google-emails"),
     setPassword: (userId: Id) => `/api/owner/users/${userId}/set-password/`,
   },
