@@ -524,6 +524,52 @@ class OwnerEmailListTests(Base):
         self.assertEqual(self.entry(BOSS).google_sub, '')  # nothing was enrolled
         self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_SIGN_IN_REFUSED, target=BOSS).count(), 1)
 
+    def test_deleting_a_staff_account_that_took_an_owners_old_email_leaves_the_owners_entry(self):
+        account, their_client = self.google_owner()
+        User.objects.filter(pk=account.pk).update(email='renamed@example.com')  # the owner's email changed ...
+        staff = User.objects.create_user(email=BOSS, password=PASSWORD, full_name='Staff')  # ... a staff account took it
+        self.as_owner()
+        self.assertEqual(self.client.delete(f'/api/users/{staff.pk}/').status_code, 200)
+        entry = self.entry(BOSS)  # still there, still tied to the owner and their Google account
+        self.assertEqual((entry.user_id, entry.google_sub), (account.pk, 'google-id-1'))
+        self.assertFalse(AuditLog.objects.filter(action=audit.OWNER_EMAIL_REMOVED).exists())
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 200)
+
+    def test_a_google_only_owner_cannot_be_switched_on_without_a_listed_address(self):
+        account, _ = self.google_owner()
+        self.as_owner()
+        self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/')  # switches the account off
+        res = self.client.patch(f'/api/users/{account.id}/', {'is_active': True}, format='json')
+        self.assertEqual(res.status_code, 400)
+        account.refresh_from_db()
+        self.assertFalse(account.is_active)
+        self.add(BOSS)  # the address is listed again: now an owner may switch them on
+        res = self.client.patch(f'/api/users/{account.id}/', {'is_active': True}, format='json')
+        self.assertEqual(res.status_code, 200)
+        account.refresh_from_db()
+        self.assertTrue(account.is_active)
+
+    def test_last_owner_check_does_not_count_a_google_owner_with_no_listed_address(self):
+        account, _ = self.google_owner()
+        OwnerGoogleEmail.objects.filter(email=BOSS).delete()  # active, but nothing lets them in any more
+        self.as_owner()
+        url = f'/api/users/{self.owner.id}/'
+        self.assertEqual(self.client.patch(url, {'is_active': False}, format='json').status_code, 400)
+        self.assertEqual(self.client.delete(f'/api/users/{account.id}/').status_code, 200)  # not the last real owner
+        self.assertEqual(self.client.patch(url, {'is_active': False}, format='json').status_code, 400)
+
+    def test_last_owner_check_counts_a_listed_google_owner_and_a_legacy_password_owner(self):
+        account, _ = self.google_owner()  # active, listed
+        self.as_owner()
+        url = f'/api/users/{self.owner.id}/'
+        self.assertEqual(self.client.patch(url, {'is_active': False}, format='json').status_code, 200)
+        User.objects.filter(pk=self.owner.pk).update(is_active=True)
+        OwnerGoogleEmail.objects.filter(email=BOSS).delete()
+        self.assertEqual(self.client.patch(url, {'is_active': False}, format='json').status_code, 400)
+        legacy = User.objects.create_user(email='partner@example.com', password=PASSWORD, full_name='Partner')
+        UserRole.objects.create(user=legacy, role=self.owner_role)
+        self.assertEqual(self.client.patch(url, {'is_active': False}, format='json').status_code, 200)
+
     def test_adding_the_email_back_does_not_switch_the_account_on(self):
         account, their_client = self.google_owner()
         self.as_owner()
