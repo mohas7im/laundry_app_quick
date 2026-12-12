@@ -248,17 +248,21 @@ SESSION_COOKIE_SECURE = not DEBUG
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
 # Real mail needs EMAIL_HOST (production: Brevo smtp-relay.brevo.com:587, see docs/runbooks/email.md).
-# Without it the text of every email is printed to the console: development and tests.
-EMAIL_HOST = os.getenv('EMAIL_HOST', '')
-EMAIL_BACKEND = (
-    'django.core.mail.backends.smtp.EmailBackend' if EMAIL_HOST
-    else 'django.core.mail.backends.console.EmailBackend'
-)
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
-EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
-EMAIL_TIMEOUT = 15  # seconds: a slow mail server must not hang the login page
+# Development falls back to console output. Django's test runner uses the in-memory outbox.
+email_host = os.getenv('EMAIL_HOST', '')
+MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'}}
+if email_host:
+    MAILERS['default'] = {
+        'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+        'OPTIONS': {
+            'host': email_host,
+            'port': int(os.getenv('EMAIL_PORT', '587')),
+            'use_tls': os.getenv('EMAIL_USE_TLS', 'True') == 'True',
+            'username': os.getenv('EMAIL_HOST_USER', ''),
+            'password': os.getenv('EMAIL_HOST_PASSWORD', ''),
+            'timeout': 15,  # seconds: a slow mail server must not hang the login page
+        },
+    }
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Comfort Plus Laundry <no-reply@localhost>')
 
 

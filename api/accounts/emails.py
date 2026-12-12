@@ -1,7 +1,7 @@
 """
 The emails this app sends. Short and plain, signed "Comfort Plus Laundry", no customer data.
-The server is set by the EMAIL_* settings (docs/runbooks/email.md); without EMAIL_HOST the
-text goes to the console (development and tests).
+The default mailer uses SMTP when the EMAIL_HOST environment variable is set
+(docs/runbooks/email.md). Development falls back to the console, and tests use the outbox.
 """
 import logging
 
