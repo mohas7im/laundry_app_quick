@@ -7,7 +7,7 @@ from rest_framework import serializers
 from branches.models import Branch, UserBranchAssignment
 from roles.models import OWNER_ROLE, Role, UserRole
 from .access import get_access
-from .models import OwnerGoogleEmail, User
+from .models import OwnerGoogleEmail, User, can_sign_in, has_listed_entry
 from .pins import PIN_RE, hash_pin, user_with_pin
 
 
@@ -110,9 +110,10 @@ def is_owner_user(user):
 
 
 def other_active_owner_exists(user):
-    return UserRole.objects.filter(
-        branch__isnull=True, role__name=OWNER_ROLE, user__is_active=True,
-    ).exclude(user=user).exists()
+    """Another owner who can really sign in (a password, or a Google-only owner with a linked list entry)."""
+    owners = UserRole.objects.filter(branch__isnull=True, role__name=OWNER_ROLE).values('user')
+    others = User.objects.filter(is_active=True, pk__in=owners).exclude(pk=user.pk)
+    return any(can_sign_in(other) for other in others)
 
 
 class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
@@ -230,6 +231,14 @@ class StaffUserSerializer(serializers.ModelSerializer):
                 validate_password(password, probe)
             except DjangoValidationError as e:
                 raise serializers.ValidationError({'password': list(e.messages)})
+
+        # A Google-only owner has no password: switching them on without a listed address would give an
+        # account nobody can sign in to (and that would still count as a backup owner).
+        if (self.instance is not None and self.instance.google_only and not self.instance.is_active
+                and attrs.get('is_active') is True and not has_listed_entry(self.instance)):
+            raise serializers.ValidationError(
+                {'is_active': 'This owner signs in with Google. Put their email on the Owner access page first.'}
+            )
 
         # Never leave the business without an active owner.
         if self.instance is not None and is_owner_user(self.instance) and not other_active_owner_exists(self.instance):

@@ -127,6 +127,30 @@ class OwnerEmailLink(models.Model):
         db_table = 'owner_google_email_links'
 
 
+def has_listed_entry(user) -> bool:
+    """
+    True if an owner-list entry is linked to this user: the entry they signed in through, or, for an
+    entry that was removed and added again (no user on it yet), the email the user is linked to.
+    Never decided by email text alone.
+    """
+    return OwnerGoogleEmail.objects.filter(
+        models.Q(user=user)
+        | models.Q(user__isnull=True, email__in=OwnerEmailLink.objects.filter(user=user).values('email'))
+    ).exists()
+
+
+def can_sign_in(user) -> bool:
+    """
+    True if an active account still has a way in: a password (a legacy owner, who is not google_only), or, for a
+    Google-only owner, a linked entry on the owner list.
+    """
+    if not user.is_active:
+        return False
+    if user.google_only:
+        return has_listed_entry(user)
+    return user.has_usable_password() or has_listed_entry(user)
+
+
 class AuditLog(models.Model):
     """
     Who did what, and when, for account and access actions (table `audit_log`).
