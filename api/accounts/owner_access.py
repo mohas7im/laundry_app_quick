@@ -177,9 +177,11 @@ def revoke_entries_of_deleted_user(actor: User, user: User) -> None:
     account could sign in after the deletion and be given a fresh, active owner account. Putting the
     email back on the list is then a decision an owner takes on the Owner access page.
     """
-    emails = {user.email.strip().lower()}
-    emails.update(OwnerEmailLink.objects.filter(user=user).values_list('email', flat=True))
-    entries = OwnerGoogleEmail.objects.select_for_update().filter(Q(user=user) | Q(email__in=emails))
+    # only entries linked to this user, never matched by email text: the address may have passed to
+    # another account (an owner changed their email, a staff account took the old one)
+    linked_emails = OwnerEmailLink.objects.filter(user=user).values('email')
+    entries = OwnerGoogleEmail.objects.select_for_update().filter(
+        Q(user=user) | Q(user__isnull=True, email__in=linked_emails))
     for entry in entries:
         email = entry.email
         entry.delete()

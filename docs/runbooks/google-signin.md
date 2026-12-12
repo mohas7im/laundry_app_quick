@@ -97,13 +97,24 @@ Then, as for every update of this app:
 **Rollback is switching it off**: remove the three `GOOGLE_OAUTH_*` lines and restart. Nothing is deleted; the owner
 list and the audit log stay in the database. Owner accounts made by Google sign-in have no password, so make sure
 another owner can still log in first.
-**Rolling the database back means restoring the full dump, never reversing the migration.** Do **not** run
-`migrate accounts 0002`: it drops the three new tables with their history, and the new `users` columns (the
-Google-only flags, the session versions, the email links). Restoring only some of those tables by hand leaves the
-owner list and the accounts out of step. If the update must be undone: stop the api, restore the dump from step 2 of the
-update with `pg_restore --clean --if-exists -d <database> before-google-signin.dump`, put the previous release back,
-start the api. Everything written after the dump (shop orders too) is lost, so do this only straight after a failed
-update; when the app itself is healthy, switch Google sign-in off instead (above).
+**Rolling the database back means restoring the full dump into a fresh database, never reversing the migration.**
+Do **not** run `migrate accounts 0002`: it drops the three new tables with their history, and the new `users` columns
+(the Google-only flags, the session versions, the email links). Do **not** run `pg_restore --clean` on the migrated
+database either: the dump has none of the new tables, so they would stay, and their links to `users` can block the restore.
+If the update must be undone:
+
+1. Stop the api. Take a checked dump of the current (migrated) state first, so nothing is lost for good:
+   `pg_dump -Fc -f after-failed-update.dump <database>` and `pg_restore --list after-failed-update.dump`.
+2. Create a new, empty database (for example `<database>_restored`) and restore the pre-migration dump into it:
+   `createdb <database>_restored`, then `pg_restore --no-owner -d <database>_restored before-google-signin.dump`.
+3. Check it before switching: `psql <database>_restored` and look at `\dt` (no `owner_google_emails`,
+   `owner_google_email_links` or `audit_log`) and `select count(*) from users;` against what you expect.
+4. Switch over: point the api's database setting at `<database>_restored` (or rename the databases: the old one to
+   `<database>_failed`, the new one to `<database>`), put the previous release back, start the api, log in.
+5. Keep `<database>_failed` and both dumps until the next good backup has run.
+
+Everything written after the first dump (shop orders too) is missing from the restored database, so do this only straight
+after a failed update; when the app itself is healthy, switch Google sign-in off instead (above).
 To rotate the secret: Clients page > the client > add a new secret, put it in the env files, restart, delete the old one.
 
 ## How it works (short)
