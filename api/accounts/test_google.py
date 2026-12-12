@@ -482,6 +482,48 @@ class OwnerEmailListTests(Base):
             again = their_client.get(CALLBACK, {'code': 'c', 'state': sent['state']})
         self.assertEqual(again['Location'], '/login?google=not_allowed')
 
+    def test_deleting_the_user_takes_the_email_off_the_list_and_the_same_google_account_stays_out(self):
+        account, their_client = self.google_owner()
+        self.as_owner()
+        self.assertEqual(self.client.delete(f'/api/users/{account.pk}/').status_code, 200)
+        self.assertFalse(User.objects.filter(pk=account.pk).exists())
+        self.assertFalse(OwnerGoogleEmail.objects.filter(email=BOSS).exists())  # entry and its Google id are gone
+        removed = AuditLog.objects.get(action=audit.OWNER_EMAIL_REMOVED)
+        self.assertEqual((removed.actor, removed.target), (self.owner, BOSS))
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)
+
+        again = self.google_sign_in(APIClient())  # the same Google account tries again
+        self.assertEqual(again['Location'], '/login?google=not_allowed')
+        self.assertNotIn(ACCESS, again.cookies)
+        self.assertFalse(User.objects.filter(email=BOSS).exists())  # no fresh owner was made
+        refused = AuditLog.objects.get(action=audit.OWNER_SIGN_IN_REFUSED)
+        self.assertEqual(refused.target, BOSS)
+
+    def _lost_race(self, winner_is_owner):
+        """The first Google sign-in loses the race to the Users page: its lookup saw no account, then the
+        insert hits the unique email of the account that appeared in between (a real IntegrityError)."""
+        from roles.models import Permission, Role, RolePermission
+        from roles.seed import ensure_owner_role
+        winner = User.objects.create_user(email=BOSS, password=PASSWORD, full_name='Made on the Users page')
+        if winner_is_owner:
+            UserRole.objects.create(user=winner, role=ensure_owner_role(Role, RolePermission, Permission), branch=None)
+        with mock.patch('accounts.owner_access._user_of', return_value=None):
+            return self.google_sign_in(APIClient())
+
+    def test_a_first_sign_in_that_loses_the_race_to_an_owner_account_uses_that_account(self):
+        res = self._lost_race(winner_is_owner=True)
+        self.assertEqual(res['Location'], '/')
+        self.assertEqual(User.objects.filter(email=BOSS).count(), 1)
+        self.assertEqual(self.entry(BOSS).user, User.objects.get(email=BOSS))
+        self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_ACCOUNT_CREATED).count(), 0)
+
+    def test_a_first_sign_in_that_loses_the_race_to_a_staff_account_is_refused_and_audited(self):
+        res = self._lost_race(winner_is_owner=False)
+        self.assertEqual(res['Location'], '/login?google=account')
+        self.assertNotIn(ACCESS, res.cookies)
+        self.assertEqual(self.entry(BOSS).google_sub, '')  # nothing was enrolled
+        self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_SIGN_IN_REFUSED, target=BOSS).count(), 1)
+
     def test_adding_the_email_back_does_not_switch_the_account_on(self):
         account, their_client = self.google_owner()
         self.as_owner()
