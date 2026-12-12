@@ -3,6 +3,8 @@ from django.middleware.csrf import CsrfViewMiddleware
 from rest_framework import exceptions
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from .tokens import token_is_current
+
 
 class _CSRFCheck(CsrfViewMiddleware):
     def _reject(self, request, reason):
@@ -36,6 +38,13 @@ class CookieJWTAuthentication(JWTAuthentication):
             self.enforce_csrf(request)
 
         return user, validated_token
+
+    def get_user(self, validated_token):
+        """The token's user, unless their sessions were ended after this token was made."""
+        user = super().get_user(validated_token)
+        if not token_is_current(validated_token, user):
+            raise exceptions.AuthenticationFailed('This session was ended. Log in again.', code='session_ended')
+        return user
 
     def enforce_csrf(self, request):
         check = _CSRFCheck(lambda req: None)

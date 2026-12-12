@@ -34,6 +34,9 @@ class User(AbstractBaseUser):
     # approval PIN (a manager types it to approve a big discount or a change to a paid order);
     # an HMAC of the PIN, see accounts/pins.py
     pin_hash = models.CharField(max_length=64, blank=True)
+    # Every login token carries this number ("tv") and is refused once it no longer matches:
+    # raising it ends all of the user's sessions at once (accounts/tokens.py: revoke_all_sessions).
+    token_version = models.PositiveIntegerField(default=0, db_default=0)
     date_joined = models.DateTimeField(default=timezone.now, db_column='created_at')
 
     objects = UserManager()
@@ -61,6 +64,10 @@ class OwnerGoogleEmail(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(max_length=254, unique=True)
+    # Google's own id ("sub") of the account that first signed in with this email. From then on
+    # only that Google account gets in: an email address can pass to someone else, the id cannot.
+    # '' = nobody has signed in with it yet. Removing the entry and adding it again clears it.
+    google_sub = models.CharField(max_length=255, blank=True)
     # empty = put there by the server settings (OWNER_GOOGLE_EMAILS), not by a person
     added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)

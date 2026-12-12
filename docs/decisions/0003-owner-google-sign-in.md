@@ -21,20 +21,31 @@ On success the app sets its normal login cookies, so everything after sign-in is
 - The list is the table `owner_google_emails`. `OWNER_GOOGLE_EMAILS` (env) is copied into it once, on first use,
   under a database lock so two first requests cannot both do it; not at all if an owner already started the list
   by hand. The real address is only ever in the env file and the database.
+- Each entry is tied to one Google account. The first successful sign-in with a listed email stores that
+  account's Google id (`sub`) on the entry; afterwards a different Google account that shows the same email is
+  refused and logged. An email address can pass to another person, the id cannot. Removing the entry and adding
+  it again clears the id, so an owner can deliberately let a new Google account take the email.
 - One owner user per Google email, for all branches. First sign-in creates the user with the Owner role and no
   password, so Google is its only way in.
 - If a user with that email already exists: an active owner is used as is; a staff account or a switched-off
   account is refused. Being on the list never gives the Owner role to an existing account.
-- Removing an email ends the sessions of the owner account with that email. An account that can only use Google
-  is also switched off, which stops its current access token at once. Adding the email again does **not** switch
-  it back on: an owner does that on the Users page. So the list alone can never revive an account that was
-  switched off for another reason, or a token from before the removal. A staff account whose email was listed by
-  mistake is not touched.
+- Removing an email ends every session of the owner account with that email at once (see "Ending sessions").
+  An account that can only use Google is also switched off. Adding the email again does **not** switch it back
+  on: an owner does that on the Users page. So the list alone can never revive an account that was switched off
+  for another reason. A staff account whose email was listed by mistake is not touched.
 - A sign-in and a removal of the same email lock the same list row; the sign-in keeps it until its login tokens
   exist. Whichever is first, the other waits, so nobody keeps a session after their email was removed.
 - An owner cannot remove the Google account they are signed in with (no self lock-out).
 - Every seed, add, remove, first account, sign-in and refused or failed sign-in is a row in `audit_log`
   (who, when, what, and why it was refused). Codes and tokens from Google are never stored.
+
+**Ending sessions.** Every user has a token version (`users.token_version`); each access and refresh token
+carries the version it was made with (`tv`) and every request compares the two. `revoke_all_sessions` raises the
+version and blacklists the refresh tokens, so tokens already handed out stop at the next request instead of
+living out their 15 minutes. It is the one place that ends sessions, so this now holds for every existing use
+too: removal from the owner list, switching a user off, deleting a user, a password set by someone else, and
+"change password" (other devices). Switching a user on again does not bring old tokens back. Tokens issued
+before this change have no `tv` and count as version 0, so the update itself logs nobody out.
 
 **Library.** PyJWT (already in `requirements.txt` through simplejwt) verifies Google's signature with
 `cryptography`, the one new dependency (plus its own `cffi` and `pycparser`). Considered:
@@ -54,9 +65,10 @@ answer 503 `NOT_CONFIGURED`.
 
 - Owner access now depends on Google being reachable and on the owner keeping that Google account safe
   (2-step verification on it is strongly advised).
-- **Open, for Salman to decide:** existing owner accounts that have a password can still log in with it. This
-  change removes no login, so that nobody is locked out before Google sign-in is proven on the live site. Making
-  the owner truly Google-only means switching those passwords off afterwards, in a separate, tested change.
+- **Rollout exception, approved by the owner pending his decision:** existing owner accounts that have a
+  password can still log in with it. Salman will decide what happens to them when he sets up Google. This change
+  removes no login, so nobody is locked out before Google sign-in is proven on the live site. Making the owner
+  truly Google-only means switching those passwords off afterwards, in a separate, tested change.
 - Rollback is switching the feature off in the env file. Reversing migration `accounts/0003` would drop the list
   and the audit history, so it is not a rollback step (`docs/runbooks/google-signin.md`).
 - If every listed Google account is lost, recovery needs server access (`manage.py create_owner`, or a row in

@@ -121,11 +121,16 @@ class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
     # the user with this email is switched off: Google sign-in is refused until an owner
     # switches the account on again (Users page). Being on the list never does that.
     account_off = serializers.SerializerMethodField()
+    # someone has signed in with this email: the entry is tied to that Google account (the id itself is not sent)
+    enrolled = serializers.SerializerMethodField()
 
     class Meta:
         model = OwnerGoogleEmail
-        fields = ['id', 'email', 'added_by_name', 'created_at', 'is_you', 'account_off']
-        read_only_fields = ['id', 'added_by_name', 'created_at', 'is_you', 'account_off']
+        fields = ['id', 'email', 'added_by_name', 'created_at', 'is_you', 'account_off', 'enrolled']
+        read_only_fields = ['id', 'added_by_name', 'created_at', 'is_you', 'account_off', 'enrolled']
+
+    def get_enrolled(self, entry):
+        return bool(entry.google_sub)
 
     def get_account_off(self, entry):
         known = getattr(entry, 'account_off', None)  # the list query works it out for every row at once

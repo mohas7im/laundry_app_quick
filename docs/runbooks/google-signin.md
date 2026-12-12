@@ -62,7 +62,8 @@ OWNER_GOOGLE_EMAILS=<the owner's Google address>
 Then, as for every update of this app:
 
 1. Install the Python packages (this change adds `cryptography`): `pip install -r requirements.txt` in the venv.
-2. Run `python manage.py migrate` (adds two new tables: `owner_google_emails`, `audit_log`).
+2. Run `python manage.py migrate` (adds two new tables, `owner_google_emails` and `audit_log`, and one new
+   column, `users.token_version`, which starts at 0 for everyone; nobody is logged out by the update).
 3. Restart the api container and rebuild the front end.
 
 ## Part 3: check
@@ -82,13 +83,14 @@ Then, as for every update of this app:
 | Back on the login page: "not on the owner list" | The address is not in the list | Owner access page (or `OWNER_GOOGLE_EMAILS` before first use) |
 | Back on the login page: "did not finish" | Cancelled, took over 10 minutes, or the server could not reach Google | Try again; then look at the api log for "Google sign-in failed" |
 | Back on the login page: "belongs to a staff account" | A staff user already has this email | Use another Google address, or change the staff user's email |
+| Back on the login page: "a different Google account" | Someone else's Google account now shows this email, or the person made a new Google account with the same address. The first Google account that signed in with a listed email is the only one accepted for it | If the new account is really theirs: an owner removes the email on Owner access and adds it again, then switches their user on in Users |
 | Back on the login page: "... an account that is switched off" | The email was taken off the list earlier (that switches a Google-only account off), or the user was switched off on the Users page | An owner opens Users, edits that user and switches it on. Putting the email back on the list does not do this by itself |
 
 **Rollback is switching it off**: remove the three `GOOGLE_OAUTH_*` lines and restart. Nothing is deleted; the owner
 list and the audit log stay in the database. Owner accounts made by Google sign-in have no password, so make sure
 another owner can still log in first.
 Do **not** reverse the database migration (`migrate accounts 0002`) as a rollback: it drops `owner_google_emails`
-and `audit_log` with their history. If the tables must ever go, first export both
+and `audit_log` with their history (and the `token_version` column). If the tables must ever go, first export both
 (`pg_dump -Fc -t owner_google_emails -t audit_log`), check the file with `pg_restore --list`, and keep it with the
 backups; `pg_restore --data-only -d <database> <file>` puts the rows back after `migrate accounts 0003`.
 To rotate the secret: Clients page > the client > add a new secret, put it in the env files, restart, delete the old one.

@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 from roles.models import UserRole
 from . import audit, google
 from .models import AuditLog, OwnerGoogleEmail, User
+from .serializers import OwnerGoogleEmailSerializer
 from .test_management import ADMIN_CODES, PASSWORD, Base, make_role
 from .tests import body
 
@@ -34,8 +35,8 @@ CALLBACK = '/api/auth/google/callback/'
 EMAILS = '/api/owner/google-emails/'
 
 
-def claims_for(email=BOSS, verified=True, name='The Boss'):
-    return {'sub': '1234567890', 'email': email, 'email_verified': verified, 'name': name}
+def claims_for(email=BOSS, verified=True, name='The Boss', sub='google-id-1'):
+    return {'sub': sub, 'email': email, 'email_verified': verified, 'name': name}
 
 
 def actions(target=None):
@@ -120,7 +121,9 @@ class GoogleSignInTests(Base):
         me = self.client.get('/api/auth/me/')
         self.assertEqual(me.status_code, 200)
         self.assertTrue(body(me)['is_owner'])
-        self.assertEqual(actions(BOSS), [audit.OWNER_EMAIL_SEEDED, audit.OWNER_ACCOUNT_CREATED, audit.OWNER_SIGNED_IN])
+        self.assertEqual(actions(BOSS), [audit.OWNER_EMAIL_SEEDED, audit.OWNER_ACCOUNT_CREATED,
+                                         audit.OWNER_GOOGLE_ENROLLED, audit.OWNER_SIGNED_IN])
+        self.assertEqual(OwnerGoogleEmail.objects.get(email=BOSS).google_sub, 'google-id-1')
         self.assertEqual(AuditLog.objects.get(action=audit.OWNER_SIGNED_IN).actor, user)
 
     def test_second_sign_in_uses_the_same_account(self):
@@ -129,6 +132,35 @@ class GoogleSignInTests(Base):
         self.assertEqual(res['Location'], '/')
         self.assertEqual(User.objects.filter(email=BOSS).count(), 1)
         self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_ACCOUNT_CREATED).count(), 1)
+
+    def test_another_google_account_with_the_same_email_is_refused(self):
+        self.sign_in()  # the first sign-in ties the entry to google-id-1
+        impostor = APIClient()
+        res = self.sign_in(claims_for(sub='google-id-2'), client=impostor)
+        self.assert_refused(res, 'other_google', email=BOSS)
+        self.assertEqual(impostor.get('/api/auth/me/').status_code, 401)
+        self.assertEqual(OwnerGoogleEmail.objects.get(email=BOSS).google_sub, 'google-id-1')
+        self.assertEqual(User.objects.filter(email=BOSS).count(), 1)
+        # the enrolled account still gets in
+        self.assertEqual(self.sign_in(client=APIClient())['Location'], '/')
+        self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_GOOGLE_ENROLLED).count(), 1)
+
+    def test_token_without_a_google_id_is_refused(self):
+        for sub in ('', None):
+            res = self.sign_in(claims_for(sub=sub), client=APIClient())
+            self.assertEqual(res['Location'], '/login?google=unverified')
+        self.assertEqual(OwnerGoogleEmail.objects.get(email=BOSS).google_sub, '')
+
+    def test_refused_first_callback_does_not_undo_the_first_use_copy(self):
+        res = self.sign_in(claims_for(email='stranger@example.com'))  # the very first use of the list
+        self.assert_refused(res, 'not_allowed', email='stranger@example.com')
+        self.assertEqual(list(OwnerGoogleEmail.objects.values_list('email', flat=True)), [BOSS])
+        self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_EMAIL_SEEDED).count(), 1)
+        # so a later change of the settings cannot replace the list
+        with override_settings(OWNER_GOOGLE_EMAILS=['stranger@example.com']):
+            again = self.sign_in(claims_for(email='stranger@example.com'), client=APIClient())
+        self.assertEqual(again['Location'], '/login?google=not_allowed')
+        self.assertEqual(list(OwnerGoogleEmail.objects.values_list('email', flat=True)), [BOSS])
 
     def test_listed_owner_with_a_password_account_uses_that_account(self):
         OwnerGoogleEmail.objects.create(email=self.owner.email)
@@ -200,6 +232,7 @@ class GoogleSignInTests(Base):
         res = self.sign_in(claims_for(email=staff.email))
         self.assert_refused(res, 'account', email=staff.email)
         self.assertFalse(UserRole.objects.filter(user=staff, role=self.owner_role).exists())
+        self.assertEqual(OwnerGoogleEmail.objects.get(email=staff.email).google_sub, '')  # a refusal ties nothing
 
     def test_switched_off_owner_account_is_refused(self):
         self.sign_in()
@@ -289,11 +322,11 @@ class IdTokenCheckTests(SimpleTestCase):
 
 @override_settings(GOOGLE_OAUTH=GOOGLE, OWNER_GOOGLE_EMAILS=[BOSS])
 class OwnerEmailListTests(Base):
-    def google_sign_in(self, client, email=BOSS):
+    def google_sign_in(self, client, email=BOSS, sub='google-id-1'):
         """One whole Google sign-in for `email`; returns the callback's answer."""
         sent = {k: v[0] for k, v in parse_qs(urlparse(client.get(START)['Location']).query).items()}
         with mock.patch('accounts.google.exchange_code', return_value='raw-id-token'), \
-                mock.patch('accounts.google.verify_id_token', return_value=claims_for(email=email)):
+                mock.patch('accounts.google.verify_id_token', return_value=claims_for(email=email, sub=sub)):
             return client.get(CALLBACK, {'code': 'c', 'state': sent['state']})
 
     def google_owner(self, email=BOSS):
@@ -312,12 +345,17 @@ class OwnerEmailListTests(Base):
     def entry(self, email):
         return OwnerGoogleEmail.objects.get(email=email)
 
+    def client_as_owner(self):
+        self.as_owner()
+        return self.client
+
     def test_first_use_copies_the_settings_list_once(self):
         self.as_owner()
         res = self.client.get(EMAILS)
         self.assertEqual(res.status_code, 200)
-        self.assertEqual([(row['email'], row['added_by_name'], row['is_you']) for row in body(res)],
-                         [(BOSS, None, False)])
+        self.assertEqual([(row['email'], row['added_by_name'], row['is_you'], row['enrolled']) for row in body(res)],
+                         [(BOSS, None, False, False)])
+        self.assertNotIn('google_sub', body(res)[0])
         self.client.get(EMAILS)
         seeded = AuditLog.objects.filter(action=audit.OWNER_EMAIL_SEEDED)
         self.assertEqual([(row.actor, row.actor_email, row.target) for row in seeded], [(None, '', BOSS)])
@@ -343,6 +381,16 @@ class OwnerEmailListTests(Base):
             self.assertEqual(res.status_code, 400)
             self.assertEqual(res.data['errors'][0]['error_code'], code)
             self.assertEqual(res.data['errors'][0]['field_name'], 'email')
+        self.assertEqual(OwnerGoogleEmail.objects.count(), 1)
+        self.assertFalse(AuditLog.objects.filter(action=audit.OWNER_EMAIL_ADDED).exists())
+
+    def test_add_that_loses_a_race_is_a_duplicate_not_a_crash(self):
+        self.as_owner()
+        # as if another owner's add landed between this request's check and its save
+        with mock.patch.object(OwnerGoogleEmailSerializer, 'validate_email', lambda self, value: value.strip().lower()):
+            res = self.client.post(EMAILS, {'email': BOSS}, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual((res.data['errors'][0]['error_code'], res.data['errors'][0]['field_name']), ('DUPLICATE', 'email'))
         self.assertEqual(OwnerGoogleEmail.objects.count(), 1)
         self.assertFalse(AuditLog.objects.filter(action=audit.OWNER_EMAIL_ADDED).exists())
 
@@ -400,8 +448,21 @@ class OwnerEmailListTests(Base):
 
         # an owner switches the account on (Users page); only then does Google let them in again
         self.assertEqual(self.client.patch(f'/api/users/{account.id}/', {'is_active': True}, format='json').status_code, 200)
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)        # the token from before stays dead
+        self.assertEqual(their_client.post('/api/auth/refresh/').status_code, 401)
         self.assertEqual(self.google_sign_in(APIClient())['Location'], '/')
         self.assertFalse(body(self.client.get(EMAILS))[0]['account_off'])
+
+    def test_removing_and_adding_again_lets_a_new_google_account_take_the_email(self):
+        account, _ = self.google_owner()  # ties the entry to google-id-1
+        self.assertTrue(body(self.client_as_owner().get(EMAILS))[0]['enrolled'])
+        self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/')
+        self.assertFalse(self.add(BOSS)['enrolled'])  # a fresh entry, tied to nobody
+        self.client.patch(f'/api/users/{account.id}/', {'is_active': True}, format='json')
+
+        self.assertEqual(self.google_sign_in(APIClient(), sub='google-id-2')['Location'], '/')
+        self.assertEqual(self.entry(BOSS).google_sub, 'google-id-2')
+        self.assertEqual(self.google_sign_in(APIClient(), sub='google-id-1')['Location'], '/login?google=other_google')
 
     def test_account_switched_off_on_the_users_page_stays_off_when_its_email_is_added(self):
         self.add('partner@example.com')
@@ -420,7 +481,8 @@ class OwnerEmailListTests(Base):
         self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(second.email).id}/').status_code, 200)
         second.refresh_from_db()
         self.assertTrue(second.is_active)  # still has the password login
-        self.assertEqual(their_client.post('/api/auth/refresh/').status_code, 401)
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)        # the Google session: access token
+        self.assertEqual(their_client.post('/api/auth/refresh/').status_code, 401)  # ... and refresh token
 
     def test_listing_then_removing_a_staff_email_leaves_the_staff_account_alone(self):
         staff = self.make_user(email='cashier@example.com', roles=[(self.cashier, self.dxb)])

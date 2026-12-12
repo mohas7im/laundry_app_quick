@@ -22,7 +22,7 @@ from .serializers import (
     is_owner_user,
     other_active_owner_exists,
 )
-from .tokens import build_tokens, revoke_all_sessions
+from .tokens import build_tokens, revoke_all_sessions, token_is_current
 
 
 def _auth_response(request, message, user, refresh, access_token, access, active):
@@ -95,7 +95,7 @@ class RefreshView(APIView):
             return self._reject()
 
         user = User.objects.filter(pk=old.get(jwt_settings.USER_ID_CLAIM), is_active=True).first()
-        if user is None:
+        if user is None or not token_is_current(old, user):  # switched off, or sessions ended since
             return self._reject()
 
         old.blacklist()

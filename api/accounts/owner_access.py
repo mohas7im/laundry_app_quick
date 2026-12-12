@@ -6,6 +6,10 @@ The list (table `owner_google_emails`)
   first time the list is needed, unless an owner has already started the list by hand.
   After that only the table counts; owners change it on the "Owner access" page.
   Every change is written to the audit log.
+- Each entry is tied to one Google account. The first successful sign-in with a listed email
+  stores that account's Google id (`sub`) on the entry. From then on a different Google
+  account showing the same email is refused: an address can pass to someone else, the id
+  cannot. Removing the entry and adding it again clears the id (a fresh start, by an owner).
 
 The account (one per Google email, for every branch)
 - A listed, Google-verified email signs in as the user with that email.
@@ -14,14 +18,14 @@ The account (one per Google email, for every branch)
 - A user with that email exists but is not an owner, or is switched off: sign-in is refused.
   Being on the list never gives the Owner role to an existing account, and never switches
   an account back on (an owner does that on the Users page).
-- Taking an email off the list ends the sessions of the owner account with that email. If
-  that account can only sign in with Google, it is also switched off, which stops the
-  access token it already holds at once.
+- Taking an email off the list ends every session of the owner account with that email at
+  once (tokens.revoke_all_sessions: access and refresh tokens). If that account can only
+  sign in with Google, it is also switched off.
 
 Sign-in and removal lock the same list row, so one always finishes before the other starts.
 """
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 
 from roles.models import Permission, Role, RolePermission, UserRole
 from roles.seed import ensure_owner_role
@@ -31,9 +35,10 @@ from .serializers import is_owner_user
 from .tokens import revoke_all_sessions
 
 # why a sign-in was refused; the login page shows a plain message for each
-UNVERIFIED = 'unverified'    # Google has not verified this email address
-NOT_ALLOWED = 'not_allowed'  # not on the owner list
-ACCOUNT = 'account'          # the email belongs to a staff account, or to one that is switched off
+UNVERIFIED = 'unverified'        # Google has not verified this email address
+NOT_ALLOWED = 'not_allowed'      # not on the owner list
+ACCOUNT = 'account'              # the email belongs to a staff account, or to one that is switched off
+OTHER_GOOGLE = 'other_google'    # the email is listed, but for another Google account than this one
 
 _SEED_LOCK = 7_106_112  # any fixed number: the PostgreSQL advisory lock taken while the list is first filled
 
@@ -43,6 +48,10 @@ class SignInRefused(Exception):
         super().__init__(code)
         self.code = code
         self.email = email
+
+
+class DuplicateEmail(Exception):
+    """The email is already on the list (found by the database, e.g. two adds at the same moment)."""
 
 
 def normalize(email: str) -> str:
@@ -55,7 +64,11 @@ def _list_started() -> bool:
 
 
 def ensure_seeded() -> None:
-    """First use only: copy OWNER_GOOGLE_EMAILS from the settings into the table."""
+    """
+    First use only: copy OWNER_GOOGLE_EMAILS from the settings into the table.
+    Call it on its own, before the transaction of the request's real work, so that a
+    request that fails afterwards does not take the copy back with it.
+    """
     emails = settings.OWNER_GOOGLE_EMAILS
     if not emails or _list_started():
         return
@@ -76,11 +89,15 @@ def _owner_account(email: str) -> User | None:
     return user if user is not None and is_owner_user(user) else None
 
 
-@transaction.atomic
 def add_email(actor: User, email: str) -> OwnerGoogleEmail:
-    """Put an email on the list (the caller has checked it is valid and not there yet)."""
-    entry = OwnerGoogleEmail.objects.create(email=normalize(email), added_by=actor)
-    audit.record(actor, audit.OWNER_EMAIL_ADDED, target=entry.email)
+    """Put an email on the list, tied to no Google account yet. Raises DuplicateEmail if it is there."""
+    email = normalize(email)
+    try:
+        with transaction.atomic():
+            entry = OwnerGoogleEmail.objects.create(email=email, added_by=actor)
+            audit.record(actor, audit.OWNER_EMAIL_ADDED, target=email)
+    except IntegrityError:
+        raise DuplicateEmail(email) from None
     return entry
 
 
@@ -95,9 +112,9 @@ def remove_email(actor: User, entry: OwnerGoogleEmail) -> None:
     detail = ''
     account = _owner_account(email)  # a staff account with this email could never use Google: left alone
     if account is not None:
-        revoke_all_sessions(account)
+        revoke_all_sessions(account)  # its access and refresh tokens stop working now
         if not account.has_usable_password() and account.is_active:
-            account.is_active = False  # an inactive user's tokens stop working at once
+            account.is_active = False  # no way in is left: switch it off
             account.save(update_fields=['is_active'])
             detail = 'Its owner account was switched off.'
     audit.record(actor, audit.OWNER_EMAIL_REMOVED, target=email, detail=detail)
@@ -109,23 +126,33 @@ def owner_for_sign_in(claims: dict) -> User:
     The owner account for a verified Google ID token's claims; creates it on the first sign-in.
     Raises SignInRefused when this person may not come in.
 
-    Call it inside the transaction that also issues the login tokens: the list row stays
-    locked until that transaction ends, so a removal waits and then sees the finished sign-in.
+    Call ensure_seeded() first, then call this inside the transaction that also issues the
+    login tokens: the list row stays locked until that transaction ends, so a removal waits
+    and then sees the finished sign-in.
     """
     email = normalize(str(claims.get('email') or ''))
-    if not email or claims.get('email_verified') is not True:
+    sub = str(claims.get('sub') or '')
+    if not email or not sub or claims.get('email_verified') is not True:
         raise SignInRefused(UNVERIFIED, email)
-    ensure_seeded()
-    if OwnerGoogleEmail.objects.select_for_update().filter(email=email).first() is None:
+    entry = OwnerGoogleEmail.objects.select_for_update().filter(email=email).first()
+    if entry is None:
         raise SignInRefused(NOT_ALLOWED, email)
+    if entry.google_sub and entry.google_sub != sub:
+        raise SignInRefused(OTHER_GOOGLE, email)
 
     user = User.objects.select_for_update().filter(email__iexact=email).first()
+    if user is not None and (not user.is_active or not is_owner_user(user)):
+        raise SignInRefused(ACCOUNT, email)
+
+    if not entry.google_sub:  # first successful sign-in: from now on only this Google account
+        entry.google_sub = sub
+        entry.save(update_fields=['google_sub'])
+        audit.record(user, audit.OWNER_GOOGLE_ENROLLED, target=email,
+                     detail='This Google account is now the only one accepted for this email.')
     if user is None:
         owner_role = ensure_owner_role(Role, RolePermission, Permission)
         name = str(claims.get('name') or email)[:150]
         user = User.objects.create_user(email=email, password=None, full_name=name)  # None: no password login
         UserRole.objects.create(user=user, role=owner_role, branch=None)
         audit.record(user, audit.OWNER_ACCOUNT_CREATED, target=email, detail='First Google sign-in.')
-    elif not user.is_active or not is_owner_user(user):
-        raise SignInRefused(ACCOUNT, email)
     return user

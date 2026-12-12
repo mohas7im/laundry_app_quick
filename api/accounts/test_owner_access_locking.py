@@ -99,6 +99,20 @@ class OwnerListLockTests(TransactionTestCase):
         self.assertEqual(answer, owner_access.NOT_ALLOWED)
         self.assertFalse(User.objects.filter(email=BOSS).exists())  # no owner account was made
 
+    def test_two_adds_of_one_email_at_the_same_moment_give_one_entry_and_one_duplicate(self):
+        start = threading.Barrier(2, timeout=10)
+
+        def add():
+            start.wait()
+            try:
+                return owner_access.add_email(self.owner, 'Salman@Example.com').email
+            except owner_access.DuplicateEmail:
+                return 'duplicate'
+
+        self.assertEqual(sorted(self.together(add, add)), ['duplicate', 'salman@example.com'])
+        self.assertEqual(OwnerGoogleEmail.objects.filter(email='salman@example.com').count(), 1)
+        self.assertEqual(AuditLog.objects.filter(action=audit.OWNER_EMAIL_ADDED).count(), 1)
+
     @override_settings(OWNER_GOOGLE_EMAILS=[BOSS])
     def test_two_first_uses_copy_the_settings_once(self):
         start = threading.Barrier(2, timeout=10)

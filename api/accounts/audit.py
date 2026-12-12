@@ -10,6 +10,7 @@ from .models import AuditLog, User
 OWNER_EMAIL_SEEDED = 'owner_email.seeded'        # copied from the server settings on first use
 OWNER_EMAIL_ADDED = 'owner_email.added'
 OWNER_EMAIL_REMOVED = 'owner_email.removed'
+OWNER_GOOGLE_ENROLLED = 'owner_google.enrolled'  # the entry is now tied to one Google account (its `sub`)
 OWNER_ACCOUNT_CREATED = 'owner_google.account_created'
 OWNER_SIGNED_IN = 'owner_google.signed_in'
 OWNER_SIGN_IN_REFUSED = 'owner_google.refused'

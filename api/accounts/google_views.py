@@ -35,6 +35,7 @@ REFUSAL_DETAIL = {        # audit text for the refusals decided in owner_access.
     owner_access.UNVERIFIED: 'Google has not verified this email.',
     owner_access.NOT_ALLOWED: 'Not on the owner list.',
     owner_access.ACCOUNT: 'The account with this email is not an active owner.',
+    owner_access.OTHER_GOOGLE: 'A different Google account than the one tied to this email.',
 }
 
 
@@ -98,6 +99,7 @@ class GoogleCallbackView(APIView):
         try:
             id_token = google.exchange_code(config, code, flow.verifier)
             claims = google.verify_id_token(config, id_token, flow.nonce)
+            owner_access.ensure_seeded()  # on its own: a refused sign-in below must not undo the first-use copy
             # one transaction: the owner-list row stays locked until the tokens exist, so taking
             # the email off the list at the same moment waits, then ends this very session
             with transaction.atomic():
@@ -141,7 +143,10 @@ class OwnerGoogleEmailViewSet(ResultViewSetMixin, mixins.ListModelMixin, mixins.
         return OwnerGoogleEmail.objects.select_related('added_by').annotate(account_off=Exists(switched_off))
 
     def perform_create(self, serializer):
-        serializer.instance = owner_access.add_email(self.request.user, serializer.validated_data['email'])
+        try:
+            serializer.instance = owner_access.add_email(self.request.user, serializer.validated_data['email'])
+        except owner_access.DuplicateEmail:  # added by someone else between the check and the save
+            raise exceptions.ValidationError({'email': 'This email is already on the list.'}, code='unique') from None
 
     def perform_destroy(self, instance):
         if instance.email == owner_access.normalize(self.request.user.email):
