@@ -7,7 +7,7 @@ from rest_framework import serializers
 from branches.models import Branch, UserBranchAssignment
 from roles.models import OWNER_ROLE, Role, UserRole
 from .access import get_access
-from .models import User
+from .models import OwnerGoogleEmail, User, can_sign_in, has_listed_entry
 from .pins import PIN_RE, hash_pin, user_with_pin
 
 
@@ -74,7 +74,7 @@ class LoginSerializer(serializers.Serializer):
             email=attrs['email'].lower(),
             password=attrs['password'],
         )
-        if user is None:
+        if user is None or user.google_only:  # a Google-only owner never gets in with a password
             raise serializers.ValidationError('Invalid email or password.', code='authorization')
         attrs['user'] = user
         return attrs
@@ -89,6 +89,8 @@ class ChangePasswordSerializer(serializers.Serializer):
     new_password = serializers.CharField(write_only=True, trim_whitespace=False, min_length=8)
 
     def validate_current_password(self, value):
+        if self.context['request'].user.google_only:
+            raise serializers.ValidationError('This owner signs in with Google and has no password.')
         if not self.context['request'].user.check_password(value):
             raise serializers.ValidationError('Current password is incorrect.')
         return value
@@ -108,9 +110,43 @@ def is_owner_user(user):
 
 
 def other_active_owner_exists(user):
-    return UserRole.objects.filter(
-        branch__isnull=True, role__name=OWNER_ROLE, user__is_active=True,
-    ).exclude(user=user).exists()
+    """Another owner who can really sign in (a password, or a Google-only owner with a linked list entry)."""
+    owners = UserRole.objects.filter(branch__isnull=True, role__name=OWNER_ROLE).values('user')
+    others = User.objects.filter(is_active=True, pk__in=owners).exclude(pk=user.pk)
+    return any(can_sign_in(other) for other in others)
+
+
+class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
+    """Owner access page: one Google account that may sign in as owner."""
+    email = serializers.EmailField(max_length=254)
+    added_by_name = serializers.CharField(source='added_by.full_name', read_only=True, default=None)
+    is_you = serializers.SerializerMethodField()
+    # the user with this email is switched off: Google sign-in is refused until an owner
+    # switches the account on again (Users page). Being on the list never does that.
+    account_off = serializers.SerializerMethodField()
+    # someone has signed in with this email: the entry is tied to that Google account (the id itself is not sent)
+    enrolled = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OwnerGoogleEmail
+        fields = ['id', 'email', 'added_by_name', 'created_at', 'is_you', 'account_off', 'enrolled']
+        read_only_fields = ['id', 'added_by_name', 'created_at', 'is_you', 'account_off', 'enrolled']
+
+    def get_enrolled(self, entry):
+        return bool(entry.google_sub)
+
+    def get_account_off(self, entry):
+        return entry.account_is_off()
+
+    def get_is_you(self, entry):
+        request = self.context.get('request')
+        return bool(request) and entry.is_for(request.user)
+
+    def validate_email(self, value):
+        value = value.strip().lower()
+        if OwnerGoogleEmail.objects.filter(email=value).exists():
+            raise serializers.ValidationError('This email is already on the list.', code='unique')
+        return value
 
 
 class UserRoleSerializer(serializers.ModelSerializer):
@@ -187,12 +223,22 @@ class StaffUserSerializer(serializers.ModelSerializer):
         password = attrs.get('password')
         if self.instance is None and not password:
             raise serializers.ValidationError({'password': 'Password is required.'})
+        if password and self.instance is not None and self.instance.google_only:
+            raise serializers.ValidationError({'password': 'This owner signs in with Google and has no password.'})
         if password:
             probe = self.instance or User(email=attrs.get('email', ''), full_name=attrs.get('full_name', ''))
             try:
                 validate_password(password, probe)
             except DjangoValidationError as e:
                 raise serializers.ValidationError({'password': list(e.messages)})
+
+        # A Google-only owner has no password: switching them on without a listed address would give an
+        # account nobody can sign in to (and that would still count as a backup owner).
+        if (self.instance is not None and self.instance.google_only and not self.instance.is_active
+                and attrs.get('is_active') is True and not has_listed_entry(self.instance)):
+            raise serializers.ValidationError(
+                {'is_active': 'This owner signs in with Google. Put their email on the Owner access page first.'}
+            )
 
         # Never leave the business without an active owner.
         if self.instance is not None and is_owner_user(self.instance) and not other_active_owner_exists(self.instance):
@@ -222,17 +268,24 @@ class StaffUserSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         roles = validated_data.pop('user_roles', None)
         password = validated_data.pop('password', None)
+        changed = []
         if 'pin' in validated_data:
             pin = validated_data.pop('pin')
             if pin is None:
                 instance.pin_hash = ''
             elif pin:
                 instance.pin_hash = hash_pin(instance.id, pin)
+            changed.append('pin_hash')
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
+            changed.append(attr)
         if password:
             instance.set_password(password)
-        instance.save()
+            changed.append('password')
+        # Only what this edit changes. A full save would write back every column as it was when
+        # the user was loaded, and could undo a token_version raised meanwhile (sessions ended).
+        if changed:
+            instance.save(update_fields=changed)
         if roles is not None:
             self._save_roles(instance, roles)
         return instance

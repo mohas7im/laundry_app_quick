@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.auth.models import update_last_login
+from django.db import transaction
 from django.middleware.csrf import get_token
 from rest_framework import exceptions, permissions, viewsets
 from rest_framework.throttling import AnonRateThrottle
@@ -10,6 +11,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from common.drf import ResultViewSetMixin
 from common.results import BaseResult, ErrorCode
+from . import owner_access
 from .access import get_access, menu_permission
 from .cookies import clear_auth_cookies, set_auth_cookies
 from .models import User
@@ -22,7 +24,7 @@ from .serializers import (
     is_owner_user,
     other_active_owner_exists,
 )
-from .tokens import build_tokens, revoke_all_sessions
+from .tokens import build_tokens, revoke_all_sessions, token_is_current
 
 
 def _auth_response(request, message, user, refresh, access_token, access, active):
@@ -95,7 +97,7 @@ class RefreshView(APIView):
             return self._reject()
 
         user = User.objects.filter(pk=old.get(jwt_settings.USER_ID_CLAIM), is_active=True).first()
-        if user is None:
+        if user is None or not token_is_current(old, user):  # switched off, or sessions ended since
             return self._reject()
 
         old.blacklist()
@@ -199,5 +201,7 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
         if is_owner_user(instance) and not other_active_owner_exists(instance):
             raise exceptions.ValidationError(
                 {'detail': 'This is the only active owner. Add another owner first.'}, code='not_allowed')
-        revoke_all_sessions(instance)
-        instance.delete()
+        with transaction.atomic():
+            revoke_all_sessions(instance)
+            owner_access.revoke_entries_of_deleted_user(self.request.user, instance)
+            instance.delete()

@@ -46,6 +46,7 @@ class ErrorCode(StrEnum):
     OPERATION_NOT_ALLOWED = 'OPERATION_NOT_ALLOWED'  # a business rule forbids it (e.g. delete the Owner role)
     REFERENCED = 'REFERENCED'                      # can't delete: other records still use it
     TOO_MANY_REQUESTS = 'TOO_MANY_REQUESTS'
+    NOT_CONFIGURED = 'NOT_CONFIGURED'              # the feature is switched off on this server (settings missing)
 
     @property
     def http_status(self) -> int:
@@ -59,6 +60,7 @@ _HTTP_STATUS = {
     ErrorCode.METHOD_NOT_ALLOWED: http.HTTP_405_METHOD_NOT_ALLOWED,
     ErrorCode.REFERENCED: http.HTTP_409_CONFLICT,
     ErrorCode.TOO_MANY_REQUESTS: http.HTTP_429_TOO_MANY_REQUESTS,
+    ErrorCode.NOT_CONFIGURED: http.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 

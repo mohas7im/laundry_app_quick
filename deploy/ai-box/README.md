@@ -17,6 +17,8 @@ Runs on the Crown AI box (Ubuntu, Docker) behind a Cloudflare tunnel. Isolated D
 - gunicorn 23.0.0 is installed in the venv on the box; it is not in `api/requirements.txt` (the test site installs the
   same version in its image).
 - Secrets (DB password, DJANGO_SECRET_KEY) live only in an env file on the box (0600), never in Git.
+- Owner sign-in with Google is off until `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`
+  and `OWNER_GOOGLE_EMAILS` are in that env file. Steps: `docs/runbooks/google-signin.md`.
 - Backup: `backup.sh` daily at 19:30 UTC (23:30 Dubai; the box clock is UTC), `pg_dump -Fc`, 30 days kept on the box.
   The copy in this folder writes to a temporary file (0600 from the start), checks the archive and only then gives it its
   final name, so a failed dump never looks like a backup. The box still runs the older one-line version (11 Dec 2026);

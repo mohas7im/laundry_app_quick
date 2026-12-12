@@ -34,6 +34,13 @@ class User(AbstractBaseUser):
     # approval PIN (a manager types it to approve a big discount or a change to a paid order);
     # an HMAC of the PIN, see accounts/pins.py
     pin_hash = models.CharField(max_length=64, blank=True)
+    # Every login token carries this number ("tv") and is refused once it no longer matches:
+    # raising it ends all of the user's sessions at once (accounts/tokens.py: revoke_all_sessions).
+    token_version = models.PositiveIntegerField(default=0, db_default=0)
+    # True for an owner account that the first Google sign-in created: Google is its only way in.
+    # Password login is refused for it and no password can be set for it (login, Users page, owner
+    # reset). Owners that already had a password before Google sign-in stay False (legacy exception).
+    google_only = models.BooleanField(default=False, db_default=False)
     date_joined = models.DateTimeField(default=timezone.now, db_column='created_at')
 
     objects = UserManager()
@@ -51,3 +58,116 @@ class User(AbstractBaseUser):
 
     def __str__(self):
         return f'{self.full_name} <{self.email}>'
+
+
+class OwnerGoogleEmail(models.Model):
+    """
+    A Google account that may sign in as owner (table `owner_google_emails`).
+    The rules are in accounts/owner_access.py. Emails are stored in lower case.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(max_length=254, unique=True)
+    # Google's own id ("sub") of the account that first signed in with this email. From then on
+    # only that Google account gets in: an email address can pass to someone else, the id cannot.
+    # '' = nobody has signed in with it yet. Removing the entry and adding it again clears it.
+    google_sub = models.CharField(max_length=255, blank=True)
+    # The owner account that signs in through this entry, set at that first sign-in. The entry
+    # follows this user, not the email text: the user's email can be changed later on the Users page.
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    # empty = put there by the server settings (OWNER_GOOGLE_EMAILS), not by a person
+    added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'owner_google_emails'
+        ordering = ['email']
+        verbose_name = 'owner sign-in email'
+        verbose_name_plural = 'owner sign-in emails'
+        constraints = [
+            models.UniqueConstraint(Lower('email'), name='owner_google_emails_email_lower_uq'),
+        ]
+
+    def __str__(self):
+        return self.email
+
+    def bound_user_id(self):
+        """The user this email stands for once someone signed in through it, else None: the entry's own user,
+        else the link kept from an earlier entry for the same email (removed and added again)."""
+        if self.user_id:
+            return self.user_id
+        return OwnerEmailLink.objects.filter(email=self.email).values_list('user_id', flat=True).first()
+
+    def is_for(self, user) -> bool:
+        """True if `user` signs in through this entry (or, before any sign-in, has its email)."""
+        bound = self.bound_user_id()
+        return bound == user.pk if bound else self.email == user.email.strip().lower()
+
+    def account_is_off(self) -> bool:
+        """True if the user this email lets in is switched off (found the way sign-in finds it)."""
+        bound = self.bound_user_id()
+        users = User.objects.filter(pk=bound) if bound else User.objects.filter(email__iexact=self.email)
+        return users.filter(is_active=False).exists()
+
+
+class OwnerEmailLink(models.Model):
+    """
+    Which user an owner-list email belongs to, kept for good (table `owner_google_email_links`).
+    Written at the first sign-in through an email and never removed with the list entry, so removing
+    an email and adding it again, also after the user's own email was changed, finds the same user
+    (still switched off until an owner switches it on) instead of creating a second owner.
+    One row per email; a user can have several (an owner whose email was changed and listed again).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(max_length=254, unique=True)  # lower case
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+
+    class Meta:
+        db_table = 'owner_google_email_links'
+
+
+def has_listed_entry(user) -> bool:
+    """
+    True if an owner-list entry is linked to this user: the entry they signed in through, or, for an
+    entry that was removed and added again (no user on it yet), the email the user is linked to.
+    Never decided by email text alone.
+    """
+    return OwnerGoogleEmail.objects.filter(
+        models.Q(user=user)
+        | models.Q(user__isnull=True, email__in=OwnerEmailLink.objects.filter(user=user).values('email'))
+    ).exists()
+
+
+def can_sign_in(user) -> bool:
+    """
+    True if an active account still has a way in: a password (a legacy owner, who is not google_only), or, for a
+    Google-only owner, a linked entry on the owner list.
+    """
+    if not user.is_active:
+        return False
+    if user.google_only:
+        return has_listed_entry(user)
+    return user.has_usable_password() or has_listed_entry(user)
+
+
+class AuditLog(models.Model):
+    """
+    Who did what, and when, for account and access actions (table `audit_log`).
+    Rows are only added (accounts/audit.py), never changed. Never holds a password.
+    """
+
+    actor = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    # kept as text too, so the row still says who it was after the account is deleted; '' = the system
+    actor_email = models.CharField(max_length=254, blank=True)
+    action = models.CharField(max_length=50)
+    target = models.CharField(max_length=254, blank=True)  # who or what it was done to, e.g. an email
+    detail = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'audit_log'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.created_at:%Y-%m-%d %H:%M} {self.actor_email or "system"}: {self.action} {self.target}'
