@@ -29,7 +29,9 @@ On success the app sets its normal login cookies, so everything after sign-in is
   password, so Google is its only way in.
 - If a user with that email already exists: an active owner is used as is; a staff account or a switched-off
   account is refused. Being on the list never gives the Owner role to an existing account.
-- Removing an email ends every session of the owner account with that email at once (see "Ending sessions").
+- The entry also remembers the user who signed in through it, so it follows that account even if the user's
+  email is changed later on the Users page.
+- Removing an email ends every session of that account at once (see "Ending sessions").
   An account that can only use Google is also switched off. Adding the email again does **not** switch it back
   on: an owner does that on the Users page. So the list alone can never revive an account that was switched off
   for another reason. A staff account whose email was listed by mistake is not touched.
@@ -44,7 +46,8 @@ carries the version it was made with (`tv`) and every request compares the two. 
 version and blacklists the refresh tokens, so tokens already handed out stop at the next request instead of
 living out their 15 minutes. It is the one place that ends sessions, so this now holds for every existing use
 too: removal from the owner list, switching a user off, deleting a user, a password set by someone else, and
-"change password" (other devices). Switching a user on again does not bring old tokens back. Tokens issued
+"change password" (other devices). Switching a user on again does not bring old tokens back, and an edit of the user
+saves only the fields it changes, so it cannot write an older version back. Tokens issued
 before this change have no `tv` and count as version 0, so the update itself logs nobody out.
 
 **Library.** PyJWT (already in `requirements.txt` through simplejwt) verifies Google's signature with

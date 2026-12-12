@@ -2,6 +2,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import serializers
 
 from branches.models import Branch, UserBranchAssignment
@@ -134,11 +135,13 @@ class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
 
     def get_account_off(self, entry):
         known = getattr(entry, 'account_off', None)  # the list query works it out for every row at once
-        return known if known is not None else User.objects.filter(email=entry.email, is_active=False).exists()
+        if known is not None:
+            return known
+        return User.objects.filter(Q(pk=entry.user_id) | Q(email=entry.email), is_active=False).exists()
 
     def get_is_you(self, entry):
         request = self.context.get('request')
-        return bool(request) and entry.email == request.user.email.lower()
+        return bool(request) and entry.is_for(request.user)
 
     def validate_email(self, value):
         value = value.strip().lower()
@@ -256,17 +259,24 @@ class StaffUserSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         roles = validated_data.pop('user_roles', None)
         password = validated_data.pop('password', None)
+        changed = []
         if 'pin' in validated_data:
             pin = validated_data.pop('pin')
             if pin is None:
                 instance.pin_hash = ''
             elif pin:
                 instance.pin_hash = hash_pin(instance.id, pin)
+            changed.append('pin_hash')
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
+            changed.append(attr)
         if password:
             instance.set_password(password)
-        instance.save()
+            changed.append('password')
+        # Only what this edit changes. A full save would write back every column as it was when
+        # the user was loaded, and could undo a token_version raised meanwhile (sessions ended).
+        if changed:
+            instance.save(update_fields=changed)
         if roles is not None:
             self._save_roles(instance, roles)
         return instance

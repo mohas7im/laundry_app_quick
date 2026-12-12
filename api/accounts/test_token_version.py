@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
 from .models import User
+from .serializers import StaffUserSerializer
 from .test_management import PASSWORD, Base
 from .tests import ACCESS, REFRESH
 from .tokens import build_tokens, revoke_all_sessions
@@ -92,6 +93,24 @@ class TokenVersionTests(Base):
         self.assertEqual(here.get(ME).status_code, 200)
         self.assertEqual(here.post(REFRESH_URL).status_code, 200)
         self.assert_logged_out(elsewhere)
+
+    def test_user_edit_loaded_before_the_sessions_were_ended_does_not_bring_them_back(self):
+        client = self.logged_in()
+        stale = User.objects.get(pk=self.staff.pk)                # the Users form has loaded the user ...
+        revoke_all_sessions(User.objects.get(pk=self.staff.pk))   # ... another request ends the sessions ...
+        StaffUserSerializer().update(stale, {'phone': '050 000 0000', 'is_active': True})  # ... the form saves
+        saved = User.objects.get(pk=self.staff.pk)
+        self.assertEqual((saved.phone, saved.token_version), ('050 000 0000', 1))
+        self.assert_logged_out(client)
+
+    def test_editing_a_user_does_not_change_the_token_version(self):
+        client = self.logged_in()
+        self.as_owner()
+        res = self.client.patch(f'/api/users/{self.staff.id}/', {'phone': '050 000 0000', 'pin': '4321'}, format='json')
+        self.assertEqual(res.status_code, 200)
+        saved = User.objects.get(pk=self.staff.pk)
+        self.assertEqual((saved.phone, bool(saved.pin_hash), saved.token_version), ('050 000 0000', True, 0))
+        self.assertEqual(client.get(ME).status_code, 200)  # an ordinary edit logs nobody out
 
     def test_another_users_sessions_are_not_touched(self):
         other = self.make_user(email='driver@example.com', roles=[(self.cashier, self.shj)])

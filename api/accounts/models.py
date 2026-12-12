@@ -68,6 +68,9 @@ class OwnerGoogleEmail(models.Model):
     # only that Google account gets in: an email address can pass to someone else, the id cannot.
     # '' = nobody has signed in with it yet. Removing the entry and adding it again clears it.
     google_sub = models.CharField(max_length=255, blank=True)
+    # The owner account that signs in through this entry, set at that first sign-in. The entry
+    # follows this user, not the email text: the user's email can be changed later on the Users page.
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     # empty = put there by the server settings (OWNER_GOOGLE_EMAILS), not by a person
     added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -83,6 +86,10 @@ class OwnerGoogleEmail(models.Model):
 
     def __str__(self):
         return self.email
+
+    def is_for(self, user) -> bool:
+        """True if `user` signs in through this entry (or, before any sign-in, has its email)."""
+        return self.user_id == user.pk or self.email == user.email.strip().lower()
 
 
 class AuditLog(models.Model):

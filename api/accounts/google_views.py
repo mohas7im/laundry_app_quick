@@ -10,7 +10,7 @@ import logging
 from django.conf import settings
 from django.contrib.auth.models import update_last_login
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpResponseRedirect
 from django.middleware.csrf import get_token
 from rest_framework import exceptions, mixins, permissions, viewsets
@@ -139,7 +139,7 @@ class OwnerGoogleEmailViewSet(ResultViewSetMixin, mixins.ListModelMixin, mixins.
         owner_access.ensure_seeded()               # before list, add and remove alike
 
     def get_queryset(self):
-        switched_off = User.objects.filter(email=OuterRef('email'), is_active=False)
+        switched_off = User.objects.filter(Q(pk=OuterRef('user_id')) | Q(email=OuterRef('email')), is_active=False)
         return OwnerGoogleEmail.objects.select_related('added_by').annotate(account_off=Exists(switched_off))
 
     def perform_create(self, serializer):
@@ -149,7 +149,7 @@ class OwnerGoogleEmailViewSet(ResultViewSetMixin, mixins.ListModelMixin, mixins.
             raise exceptions.ValidationError({'email': 'This email is already on the list.'}, code='unique') from None
 
     def perform_destroy(self, instance):
-        if instance.email == owner_access.normalize(self.request.user.email):
+        if instance.is_for(self.request.user):
             raise exceptions.ValidationError(
                 {'detail': "You can't remove the Google account you are signed in with."}, code='not_allowed')
         owner_access.remove_email(self.request.user, instance)

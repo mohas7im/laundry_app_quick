@@ -18,9 +18,11 @@ The account (one per Google email, for every branch)
 - A user with that email exists but is not an owner, or is switched off: sign-in is refused.
   Being on the list never gives the Owner role to an existing account, and never switches
   an account back on (an owner does that on the Users page).
-- Taking an email off the list ends every session of the owner account with that email at
-  once (tokens.revoke_all_sessions: access and refresh tokens). If that account can only
-  sign in with Google, it is also switched off.
+- The entry remembers the user who signed in through it. Taking an email off the list ends
+  every session of that user at once (tokens.revoke_all_sessions: access and refresh
+  tokens), also when the user's email was changed on the Users page in the meantime. If
+  that account can only sign in with Google, it is also switched off. Before anyone has
+  signed in, the entry stands for the owner account with that email.
 
 Sign-in and removal lock the same list row, so one always finishes before the other starts.
 """
@@ -83,9 +85,16 @@ def ensure_seeded() -> None:
             audit.record(None, audit.OWNER_EMAIL_SEEDED, target=normalize(email), detail='From the server settings.')
 
 
-def _owner_account(email: str) -> User | None:
-    """The user with this email, if it holds the Owner role (locked until the transaction ends)."""
-    user = User.objects.select_for_update().filter(email__iexact=email).first()
+def _account_of(entry: OwnerGoogleEmail) -> User | None:
+    """
+    The account this entry lets in, locked until the transaction ends: the user that signed in
+    through it (whatever their email is now), or, before any sign-in, the owner with its email.
+    A staff account that merely has a listed email could never use Google: not returned.
+    """
+    users = User.objects.select_for_update()
+    if entry.user_id:
+        return users.filter(pk=entry.user_id).first()
+    user = users.filter(email__iexact=entry.email).first()
     return user if user is not None and is_owner_user(user) else None
 
 
@@ -108,9 +117,9 @@ def remove_email(actor: User, entry: OwnerGoogleEmail) -> None:
     if locked is None:
         return  # someone else removed it a moment ago
     email = locked.email
+    account = _account_of(locked)
     locked.delete()
     detail = ''
-    account = _owner_account(email)  # a staff account with this email could never use Google: left alone
     if account is not None:
         revoke_all_sessions(account)  # its access and refresh tokens stop working now
         if not account.has_usable_password() and account.is_active:
@@ -140,19 +149,24 @@ def owner_for_sign_in(claims: dict) -> User:
     if entry.google_sub and entry.google_sub != sub:
         raise SignInRefused(OTHER_GOOGLE, email)
 
-    user = User.objects.select_for_update().filter(email__iexact=email).first()
+    # the user who signed in through this entry before (their email may have been changed since),
+    # otherwise the user with this email
+    users = User.objects.select_for_update()
+    user = users.filter(pk=entry.user_id).first() if entry.user_id else users.filter(email__iexact=email).first()
     if user is not None and (not user.is_active or not is_owner_user(user)):
         raise SignInRefused(ACCOUNT, email)
 
-    if not entry.google_sub:  # first successful sign-in: from now on only this Google account
-        entry.google_sub = sub
-        entry.save(update_fields=['google_sub'])
-        audit.record(user, audit.OWNER_GOOGLE_ENROLLED, target=email,
-                     detail='This Google account is now the only one accepted for this email.')
     if user is None:
         owner_role = ensure_owner_role(Role, RolePermission, Permission)
         name = str(claims.get('name') or email)[:150]
         user = User.objects.create_user(email=email, password=None, full_name=name)  # None: no password login
         UserRole.objects.create(user=user, role=owner_role, branch=None)
         audit.record(user, audit.OWNER_ACCOUNT_CREATED, target=email, detail='First Google sign-in.')
+    if not entry.google_sub or entry.user_id != user.pk:
+        if not entry.google_sub:  # first successful sign-in: from now on only this Google account
+            audit.record(user, audit.OWNER_GOOGLE_ENROLLED, target=email,
+                         detail='This Google account is now the only one accepted for this email.')
+        entry.google_sub = sub
+        entry.user = user  # removal ends this user's sessions, whatever their email is by then
+        entry.save(update_fields=['google_sub', 'user'])
     return user

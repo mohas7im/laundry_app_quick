@@ -16,7 +16,8 @@ from roles.models import Permission, Role, RolePermission, UserRole
 from roles.seed import ensure_owner_role
 from . import audit, owner_access
 from .models import AuditLog, OwnerGoogleEmail, User
-from .tokens import build_tokens
+from .serializers import StaffUserSerializer
+from .tokens import build_tokens, revoke_all_sessions
 
 BOSS = 'boss@example.com'  # made-up addresses only
 CLAIMS = {'sub': '1234567890', 'email': BOSS, 'email_verified': True, 'name': 'The Boss'}
@@ -98,6 +99,25 @@ class OwnerListLockTests(TransactionTestCase):
 
         self.assertEqual(answer, owner_access.NOT_ALLOWED)
         self.assertFalse(User.objects.filter(email=BOSS).exists())  # no owner account was made
+
+    def test_user_edit_in_flight_while_sessions_are_ended_does_not_undo_it(self):
+        loaded, revoked = threading.Event(), threading.Event()
+
+        def edit():  # the Users form: load the user, (sessions are ended meanwhile), save the change
+            with transaction.atomic():
+                user = User.objects.get(pk=self.owner.pk)
+                loaded.set()
+                revoked.wait(10)
+                StaffUserSerializer().update(user, {'phone': '050 000 0000'})
+
+        def revoke():
+            loaded.wait(10)
+            revoke_all_sessions(User.objects.get(pk=self.owner.pk))
+            revoked.set()
+
+        self.together(edit, revoke)
+        saved = User.objects.get(pk=self.owner.pk)
+        self.assertEqual((saved.phone, saved.token_version), ('050 000 0000', 1))
 
     def test_two_adds_of_one_email_at_the_same_moment_give_one_entry_and_one_duplicate(self):
         start = threading.Barrier(2, timeout=10)

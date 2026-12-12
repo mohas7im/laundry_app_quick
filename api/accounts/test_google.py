@@ -453,6 +453,33 @@ class OwnerEmailListTests(Base):
         self.assertEqual(self.google_sign_in(APIClient())['Location'], '/')
         self.assertFalse(body(self.client.get(EMAILS))[0]['account_off'])
 
+    def test_removal_follows_the_account_after_its_email_was_changed(self):
+        account, their_client = self.google_owner()
+        self.as_owner()
+        renamed = self.client.patch(f'/api/users/{account.id}/', {'email': 'renamed@example.com'}, format='json')
+        self.assertEqual(renamed.status_code, 200)
+        # the same person still comes in through the listed Google address, as the same account
+        again = APIClient()
+        self.assertEqual(self.google_sign_in(again)['Location'], '/')
+        self.assertEqual(body(again.get('/api/auth/me/'))['id'], str(account.id))
+        self.assertFalse(User.objects.filter(email=BOSS).exists())
+        self.assertEqual(their_client.get('/api/auth/me/').status_code, 200)
+
+        self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/').status_code, 200)
+        account.refresh_from_db()
+        self.assertFalse(account.is_active)
+        for client in (their_client, again):
+            self.assertEqual(client.get('/api/auth/me/').status_code, 401)
+            self.assertEqual(client.post('/api/auth/refresh/').status_code, 401)
+
+    def test_owner_whose_email_was_changed_still_cannot_remove_their_own_entry(self):
+        account, client = self.google_owner()
+        User.objects.filter(pk=account.pk).update(email='renamed@example.com')
+        rows = body(client.get(EMAILS))
+        self.assertEqual([(row['email'], row['is_you']) for row in rows], [(BOSS, True)])
+        self.assertEqual(client.delete(f'{EMAILS}{rows[0]["id"]}/').status_code, 400)
+        self.assertTrue(OwnerGoogleEmail.objects.filter(email=BOSS).exists())
+
     def test_removing_and_adding_again_lets_a_new_google_account_take_the_email(self):
         account, _ = self.google_owner()  # ties the entry to google-id-1
         self.assertTrue(body(self.client_as_owner().get(EMAILS))[0]['enrolled'])
