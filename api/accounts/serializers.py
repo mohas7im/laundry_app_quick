@@ -2,7 +2,6 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Q
 from rest_framework import serializers
 
 from branches.models import Branch, UserBranchAssignment
@@ -148,10 +147,7 @@ class OwnerGoogleEmailSerializer(serializers.ModelSerializer):
         return bool(entry.google_sub)
 
     def get_account_off(self, entry):
-        known = getattr(entry, 'account_off', None)  # the list query works it out for every row at once
-        if known is not None:
-            return known
-        return User.objects.filter(Q(pk=entry.user_id) | Q(email=entry.email), is_active=False).exists()
+        return entry.account_is_off()
 
     def get_is_you(self, entry):
         request = self.context.get('request')

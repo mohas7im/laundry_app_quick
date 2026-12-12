@@ -25,9 +25,10 @@ The account (one per Google email, for every branch)
 - An account made here is Google-only (users.google_only): password login is refused for it
   and no password can be set for it (login, Users page, owner reset). Owners that already had a
   password stay as they are (the approved legacy exception).
-- The user keeps the list email in users.google_email. It outlives the entry, so removing and
-  adding the email again, also after the user's own email was changed, finds the same user (still
-  switched off until an owner switches it on) instead of creating a second owner.
+- Each email the user signed in through is kept in owner_google_email_links, which outlives the
+  entry, so removing and adding the email again, also after the user's own email was changed (and
+  for every address the same user was listed under), finds the same user (still switched off until
+  an owner switches it on) instead of creating a second owner.
 - The entry remembers the user who signed in through it. Taking an email off the list ends
   every session of that user at once (tokens.revoke_all_sessions: access and refresh
   tokens), also when the user's email was changed on the Users page in the meantime. If
@@ -42,7 +43,7 @@ from django.db import IntegrityError, connection, transaction
 from roles.models import Permission, Role, RolePermission, UserRole
 from roles.seed import ensure_owner_role
 from . import audit
-from .models import AuditLog, OwnerGoogleEmail, User
+from .models import AuditLog, OwnerEmailLink, OwnerGoogleEmail, User
 from .serializers import is_owner_user
 from .tokens import revoke_all_sessions
 
@@ -114,16 +115,17 @@ def google_vouches_for(claims: dict, email: str) -> bool:
     return str(claims.get('hd') or '').strip().lower() == domain
 
 
-def _user_of(email: str, user_id) -> User | None:
+def _user_of(entry: OwnerGoogleEmail) -> User | None:
     """
-    The user behind a list email, locked until the transaction ends: the one that signed in through
-    the entry (user_id), else the one tied to this email (`google_email`, which survives the entry's
-    removal and a change of the user's own email), else the user whose email it is.
+    The user behind a list entry, locked until the transaction ends: the one that signed in through
+    the entry, else the one linked to this email (OwnerEmailLink, which outlives an entry that was
+    removed and added again, and a change of the user's own email), else the user whose email it is.
     """
     users = User.objects.select_for_update()
-    if user_id:
-        return users.filter(pk=user_id).first()
-    return users.filter(google_email=email).first() or users.filter(email__iexact=email).first()
+    bound = entry.bound_user_id()
+    if bound:
+        return users.filter(pk=bound).first()
+    return users.filter(email__iexact=entry.email).first()
 
 
 def _account_of(entry: OwnerGoogleEmail) -> User | None:
@@ -132,8 +134,8 @@ def _account_of(entry: OwnerGoogleEmail) -> User | None:
     through it (whatever their email is now), or, before any sign-in, the owner with its email.
     A staff account that merely has a listed email could never use Google: not returned.
     """
-    user = _user_of(entry.email, entry.user_id)
-    return user if user is not None and (entry.user_id or user.google_email or is_owner_user(user)) else None
+    user = _user_of(entry)
+    return user if user is not None and (entry.bound_user_id() or is_owner_user(user)) else None
 
 
 def add_email(actor: User, email: str) -> OwnerGoogleEmail:
@@ -192,7 +194,7 @@ def owner_for_sign_in(claims: dict) -> User:
 
     # the user who signed in through this entry before (their email may have been changed since),
     # otherwise the user tied to this email, otherwise the user with this email
-    user = _user_of(email, entry.user_id)
+    user = _user_of(entry)
     if user is not None and (not user.is_active or not is_owner_user(user)):
         raise SignInRefused(ACCOUNT, email)
 
@@ -200,7 +202,7 @@ def owner_for_sign_in(claims: dict) -> User:
         owner_role = ensure_owner_role(Role, RolePermission, Permission)
         name = str(claims.get('name') or email)[:150]
         user = User.objects.create_user(  # password None: no password login, ever (google_only)
-            email=email, password=None, full_name=name, google_only=True, google_email=email)
+            email=email, password=None, full_name=name, google_only=True)
         UserRole.objects.create(user=user, role=owner_role, branch=None)
         audit.record(user, audit.OWNER_ACCOUNT_CREATED, target=email, detail='First Google sign-in.')
     if not entry.google_sub or entry.user_id != user.pk:
@@ -210,7 +212,9 @@ def owner_for_sign_in(claims: dict) -> User:
         entry.google_sub = sub
         entry.user = user  # removal ends this user's sessions, whatever their email is by then
         entry.save(update_fields=['google_sub', 'user'])
-    if user.google_email != email:
-        user.google_email = email  # survives the entry's removal: adding the email again finds this user
-        user.save(update_fields=['google_email'])
+    # kept after the entry is removed: adding the email again finds this user (and it never makes a second owner)
+    link, created = OwnerEmailLink.objects.get_or_create(email=email, defaults={'user': user})
+    if not created and link.user_id != user.pk:
+        link.user = user
+        link.save(update_fields=['user'])
     return user

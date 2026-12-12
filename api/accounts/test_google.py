@@ -15,7 +15,7 @@ from rest_framework.test import APIClient
 
 from roles.models import UserRole
 from . import audit, google
-from .models import AuditLog, OwnerGoogleEmail, User
+from .models import AuditLog, OwnerEmailLink, OwnerGoogleEmail, User
 from .serializers import OwnerGoogleEmailSerializer
 from .test_management import ADMIN_CODES, PASSWORD, Base, make_role
 from .tests import body
@@ -567,7 +567,9 @@ class OwnerEmailListTests(Base):
         self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/').status_code, 200)
         account.refresh_from_db()
         self.assertFalse(account.is_active)
-        self.assertEqual(self.add(BOSS)['enrolled'], False)  # a fresh entry, tied to no Google account
+        res = self.add(BOSS)  # a fresh entry, tied to no Google account
+        self.assertEqual((res['enrolled'], res['account_off']), (False, True))
+        self.assertEqual([(row['email'], row['account_off']) for row in body(self.client.get(EMAILS))], [(BOSS, True)])
 
         # the original user is found again: still switched off, so refused; no new owner is made
         self.assertEqual(self.google_sign_in(APIClient())['Location'], '/login?google=account')
@@ -582,10 +584,28 @@ class OwnerEmailListTests(Base):
         self.assertEqual(self.entry(BOSS).user_id, account.id)
         self.assertEqual(their_client.get('/api/auth/me/').status_code, 401)  # the old tokens stay dead
 
+    def test_an_owner_listed_under_two_addresses_is_still_found_after_either_is_removed_and_added(self):
+        account, _ = self.google_owner()  # listed and signed in as BOSS
+        self.as_owner()
+        self.client.patch(f'/api/users/{account.id}/', {'email': 'renamed@example.com'}, format='json')
+        self.add('renamed@example.com')
+        self.assertEqual(self.google_sign_in(APIClient(), 'renamed@example.com')['Location'], '/')  # same user, 2nd address
+        self.assertEqual(OwnerEmailLink.objects.filter(user=account).count(), 2)
+
+        self.assertEqual(self.client.delete(f'{EMAILS}{self.entry(BOSS).id}/').status_code, 200)
+        account.refresh_from_db()
+        self.assertFalse(account.is_active)
+        res = self.add(BOSS)  # the first address comes back
+        self.assertTrue(res['account_off'])
+        self.assertEqual({row['email']: row['account_off'] for row in body(self.client.get(EMAILS))},
+                         {BOSS: True, 'renamed@example.com': True})
+        self.assertEqual(self.google_sign_in(APIClient())['Location'], '/login?google=account')
+        self.assertFalse(User.objects.filter(email=BOSS).exists())  # no second owner was made
+
     def test_a_google_created_owner_is_google_only_and_cannot_get_a_password(self):
         account, their_client = self.google_owner()
         self.assertTrue(account.google_only)
-        self.assertEqual(account.google_email, BOSS)
+        self.assertEqual(OwnerEmailLink.objects.get(email=BOSS).user_id, account.id)
         self.assertFalse(account.has_usable_password())
         self.as_owner()
         # the Users page cannot set one

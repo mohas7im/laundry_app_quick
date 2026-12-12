@@ -24,11 +24,6 @@ class Migration(migrations.Migration):
             name='google_only',
             field=models.BooleanField(db_default=False, default=False),
         ),
-        migrations.AddField(
-            model_name='user',
-            name='google_email',
-            field=models.CharField(blank=True, db_default='', default='', max_length=254),
-        ),
         migrations.CreateModel(
             name='AuditLog',
             fields=[
@@ -61,6 +56,17 @@ class Migration(migrations.Migration):
                 'db_table': 'owner_google_emails',
                 'ordering': ['email'],
                 'constraints': [models.UniqueConstraint(django.db.models.functions.text.Lower('email'), name='owner_google_emails_email_lower_uq')],
+            },
+        ),
+        migrations.CreateModel(
+            name='OwnerEmailLink',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('email', models.EmailField(max_length=254, unique=True)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='+', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'db_table': 'owner_google_email_links',
             },
         ),
     ]
