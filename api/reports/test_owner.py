@@ -16,7 +16,7 @@ from accounts.tests import body, error_fields
 from branches.models import Branch
 from catalogue.models import PriceList
 from customers.models import Customer
-from orders.models import Order
+from orders.models import Order, Payment
 from roles.models import Permission, Role, RolePermission, UserRole
 from roles.seed import ensure_owner_role
 from . import owner_queries
@@ -26,7 +26,7 @@ from .owner_views import snapshot
 DUBAI = ZoneInfo('Asia/Dubai')
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=DUBAI)  # a Wednesday; the shop week began on Sunday 6 December
 PATHS = ('summary/', 'receivables/', 'customers/', 'shop-now/', 'dashboard/',
-         'dashboard/company/', 'dashboard/individual/', 'dashboard/lapsed/', 'dashboard/new/')
+         'dashboard/company/', 'dashboard/individual/', 'dashboard/lapsed/', 'dashboard/new/', 'dashboard/debtors/')
 
 
 def at(month, day, hour=12, minute=0, second=0):
@@ -292,6 +292,8 @@ class OwnerReportTests(Base):
             'week': ('60.50', 3, '22.25', '38.25'),
             'month': ('150.50', 5, '22.25', '128.25'),
             'last_weekday': ('40.00', 1, '0.00', '40.00'),
+            'last_week': ('100.00', 2, '0.00', '100.00'),
+            'last_month': ('0.00', 0, '0.00', '0.00'),
         })
         self.assertEqual(periods['last_weekday']['until'], '2026-12-02T10:00:00+04:00')
         self.assertEqual(self.get(f'dashboard/?branch={self.dxb.id}')['periods']['today']['sales'], '10.50')
@@ -310,7 +312,7 @@ class OwnerReportTests(Base):
             'individual': {'amount': '26.00', 'bills': 1},
         })
         page = self.get('dashboard/company/')
-        self.assertEqual(page['items'], [
+        self.assertEqual([{key: row[key] for key in ('id', 'name', 'amount', 'bills')} for row in page['items']], [
             {'id': str(self.acme.id), 'name': self.acme.name, 'amount': '75.00', 'bills': 2},
             {'id': str(other.id), 'name': other.name, 'amount': '60.00', 'bills': 1},
         ])
@@ -337,6 +339,45 @@ class OwnerReportTests(Base):
                 rows = self.get(f'dashboard/{group}/')['items']
                 self.assertEqual([(row['id'], row['name']) for row in rows], [(str(expected.id), expected.name)])
         self.assertEqual(self.get(f'dashboard/?branch={self.dxb.id}')['customers']['lapsed'], 2)
+
+
+    def test_dashboard_chart_aggregates_and_branch_isolation(self):
+        order = self.order('100.50', at(12, 9, 0), paid='30.25')
+        self.order('50.00', at(11, 30), customer=self.ali)
+        self.order('550.00', at(12, 9, 9), customer=self.acme, branch=self.shj)
+        self.order('900.00', at(12, 9, 8), status='cancelled')
+        payment = Payment.objects.create(order=order, amount=Decimal('30.25'), method='card', received_by=self.owner)
+        Payment.objects.filter(pk=payment.pk).update(created_at=at(12, 9, 1))
+        data = self.get(f'dashboard/?branch={self.dxb.id}')
+
+        self.assertEqual(data['periods']['month']['customers'], 1)
+        self.assertEqual(data['people']['returning'], 1)
+        self.assertEqual(data['people']['new_last_month'], 1)
+        self.assertEqual(data['charts']['today'][0], {'date': at(12, 9, 0).isoformat(), 'sales': '100.50'})
+        self.assertEqual(data['charts']['week'][-1]['sales'], '100.50')
+        self.assertEqual(data['charts']['monthly'][-2:], [
+            {'date': '2026-11-01', 'amount': '50.00'}, {'date': '2026-12-01', 'amount': '100.50'},
+        ])
+        self.assertEqual(data['charts']['payments'], [
+            {'method': 'card', 'amount': '30.25'}, {'method': 'pending', 'amount': '70.25'},
+        ])
+        self.assertEqual(data['receivables']['aging'], ['70.25', '50.00', '0.00'])
+        self.assertEqual(data['receivables']['top'][0]['bills'], 2)
+        self.assertEqual(data['receivables']['top'][0]['phone'], self.ali.phone)
+
+    def test_dashboard_lapsed_rows_rank_by_scoped_spend(self):
+        first = self.customer('Oldest customer', at(8, 1))
+        second = self.customer('Later customer', at(9, 1))
+        self.order('75.00', at(9, 1), first)
+        self.order('30.00', at(10, 1), second)
+        self.order('200.00', at(10, 1), second, branch=self.shj)
+        self.order('700.00', at(12, 8), first, status='cancelled')
+        data = self.get(f'dashboard/?branch={self.dxb.id}')
+        self.assertEqual(data['people']['lapsed_spend'], '105.00')
+        self.assertEqual([(row['name'], row['amount'], row['phone']) for row in data['people']['lapsed']], [
+            (first.name, '75.00', first.phone), (second.name, '30.00', second.phone),
+        ])
+        self.assertEqual(self.get('dashboard/')['people']['lapsed'][0]['name'], second.name)
 
 
 class OwnerOnlyTests(Base):

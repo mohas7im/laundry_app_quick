@@ -5,9 +5,8 @@ from accounts.access import IsOwner
 from common.pagination import Pagination
 from customers.models import Customer
 
-from .dashboard_queries import dashboard, dashboard_list
+from .dashboard_queries import customer_row, dashboard, dashboard_list
 from .owner_views import OwnerReportView
-from .queries import money
 
 
 class OwnerDashboardView(OwnerReportView):
@@ -28,15 +27,13 @@ class OwnerDashboardListView(OwnerReportView):
 
     def report(self, request, branch_id) -> dict:
         group = self.kwargs['group']
-        if group not in (*Customer.Type.values, 'new', 'lapsed'):
+        if group not in (*Customer.Type.values, 'new', 'lapsed', 'debtors'):
             raise NotFound('Dashboard list not found.')
 
+        now = timezone.localtime()
         paginator = DashboardPagination()
-        rows = paginator.paginate_queryset(dashboard_list(branch_id, timezone.localtime(), group), request)
-        if group in Customer.Type.values:
-            rows = [{'id': str(row['customer_id']), 'name': row['name'],
-                     'amount': money(row['amount']), 'bills': row['bills']} for row in rows]
-        else:
-            rows = [{'id': str(row['id']), 'name': row['name'],
-                     'date': timezone.localtime(row['date']).isoformat()} for row in rows]
-        return paginator.get_paginated_response(rows).data
+        rows = paginator.paginate_queryset(dashboard_list(branch_id, now, group), request)
+        debtor = group in (*Customer.Type.values, 'debtors')
+        return paginator.get_paginated_response(
+            [customer_row(row, group, now if debtor else None) for row in rows],
+        ).data
