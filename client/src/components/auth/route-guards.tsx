@@ -41,3 +41,10 @@ export function RequirePermission({ permission }: { permission: string }) {
   if (!can(permission)) return <Navigate to="/" replace />
   return <Outlet />
 }
+
+/** The owner only (the pages of the sidebar's Owner section); others go to the dashboard. */
+export function RequireOwner() {
+  const { user } = useAuth()
+  if (!user?.is_owner) return <Navigate to="/" replace />
+  return <Outlet />
+}

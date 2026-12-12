@@ -1,7 +1,7 @@
 import type { ComponentType } from "react"
 import { createBrowserRouter } from "react-router"
 
-import { FullPageSpinner, RequireAuth, RequireGuest, RequirePermission } from "@/components/auth/route-guards"
+import { FullPageSpinner, RequireAuth, RequireGuest, RequireOwner, RequirePermission } from "@/components/auth/route-guards"
 import { AppLayout } from "@/components/layout/app-layout"
 import { LoginPage } from "@/features/auth/pages/login-page"
 import { LOGIN_PATH } from "@/lib/auth/session"
@@ -236,6 +236,17 @@ export const router = createBrowserRouter([
               {
                 path: "menus/:id/edit",
                 lazy: lazyPage(() => import("@/features/menus/pages/menu-form-page"), (m) => m.MenuFormPage),
+              },
+            ],
+          },
+
+          // owner only (sidebar: components/layout/nav-owner.tsx)
+          {
+            element: <RequireOwner />,
+            children: [
+              {
+                path: "owner/access",
+                lazy: lazyPage(() => import("@/features/owner/pages/owner-access-page"), (m) => m.OwnerAccessPage),
               },
             ],
           },
