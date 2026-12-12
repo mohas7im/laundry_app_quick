@@ -15,14 +15,14 @@ from django.db import transaction
 
 from . import audit
 from .models import User
-from .serializers import is_owner_user
 from .tokens import revoke_all_sessions
 
 GOOGLE_ONLY_MESSAGE = 'This owner signs in with Google and has no password.'
 
 
 def is_google_only_owner(user: User) -> bool:
-    return not user.has_usable_password() and is_owner_user(user)
+    """The one Google-only flag (users.google_only, set when the first Google sign-in made the account)."""
+    return user.google_only
 
 
 @transaction.atomic

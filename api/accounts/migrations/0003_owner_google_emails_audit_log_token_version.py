@@ -19,6 +19,16 @@ class Migration(migrations.Migration):
             name='token_version',
             field=models.PositiveIntegerField(db_default=0, default=0),
         ),
+        migrations.AddField(
+            model_name='user',
+            name='google_only',
+            field=models.BooleanField(db_default=False, default=False),
+        ),
+        migrations.AddField(
+            model_name='user',
+            name='google_email',
+            field=models.CharField(blank=True, db_default='', default='', max_length=254),
+        ),
         migrations.CreateModel(
             name='AuditLog',
             fields=[

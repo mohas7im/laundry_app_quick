@@ -110,7 +110,8 @@ class OwnerSetPasswordTests(Base):
         self.assertEqual(res.status_code, 404)
 
     def test_google_only_owner_gets_no_password(self):
-        google_owner = User.objects.create_user(email='boss@example.com', password=None, full_name='The Boss')
+        google_owner = User.objects.create_user(
+            email='boss@example.com', password=None, full_name='The Boss', google_only=True)
         UserRole.objects.create(user=google_owner, role=self.owner_role)
         self.as_owner()
         res = self.set_password(google_owner)
