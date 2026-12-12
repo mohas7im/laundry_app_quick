@@ -67,9 +67,11 @@ class ForgotPasswordView(APIView):
             recipients = codes.reset_recipients(user)
             if recipients:
                 code = codes.issue(user, EmailCode.RESET_PASSWORD, ', '.join(recipients))
-                sent = emails.send_reset_code(code, recipients, user.email, user.full_name)
-                audit.record(None, audit.PASSWORD_RESET_REQUESTED, target=user.audit_name,
-                             detail='Code sent to the owner.' if sent else 'Code could not be sent.')
+                sent = emails.send_reset_code(code, recipients, user.audit_name, user.full_name)
+                detail = 'Code sent to the owner.' if sent else 'Code could not be sent.'
+            else:
+                detail = 'no_owner_inbox'
+            audit.record(None, audit.PASSWORD_RESET_REQUESTED, target=user.audit_name, detail=detail)
         return BaseResult.ok(message=FORGOT_ANSWER).to_response()
 
 

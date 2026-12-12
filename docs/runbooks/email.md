@@ -11,7 +11,7 @@ Where a reset code goes (`api/accounts/codes.py`, `reset_recipients`):
 
 1. The account is an owner with a verified email: that address.
 2. Any other account: the verified email of every active owner.
-3. No owner has verified an email yet: the first address in `OWNER_GOOGLE_EMAILS`.
+3. No active owner has a verified email: the request returns the usual response and records `no_owner_inbox` in the audit log. No code is sent.
 
 The person asking gets the same answer whether or not the account exists. The owner gives the code to the person only if they approve the reset.
 
@@ -25,7 +25,7 @@ The person asking gets the same answer whether or not the account exists. The ow
 | `EMAIL_HOST_USER` | (Brevo SMTP login) | Secret-ish: set on the server only. |
 | `EMAIL_HOST_PASSWORD` | (Brevo SMTP key) | Secret: set on the server only, never in the repo. |
 | `DEFAULT_FROM_EMAIL` | `Comfort Plus Laundry <no-reply@notify.comfortlaundry.com>` | Must be a sender verified in Brevo. |
-| `OWNER_GOOGLE_EMAILS` | `owner@gmail.com` | Comma-separated. The first one pre-fills the verify form and receives reset codes until an owner verifies. |
+| `OWNER_GOOGLE_EMAILS` | `owner@gmail.com` | Comma-separated. The first address pre-fills the verification form. |
 
 Placeholders are in `api/.env.example`. Real values live in the server environment only.
 

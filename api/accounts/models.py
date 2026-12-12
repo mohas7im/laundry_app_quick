@@ -2,7 +2,7 @@ import re
 import uuid
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
-from django.db import models
+from django.db import models, transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
 
@@ -10,12 +10,12 @@ from django.utils import timezone
 USERNAME_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,38}[a-z0-9]$|^[a-z0-9]$')
 
 
-def clean_username(value: str) -> str:
+def clean_username(value: str | None) -> str:
     """Lower case, trimmed. Not checked: see USERNAME_RE and the serializers."""
     return (value or '').strip().lower()
 
 
-def username_from_email(email: str) -> str:
+def username_from_email(email: str | None) -> str:
     """The part of an email before the @ ("comfort" for comfort@comfort.ae), or '' if it is not a valid username."""
     local = clean_username((email or '').split('@')[0])
     return local if USERNAME_RE.match(local) else ''
@@ -24,16 +24,16 @@ def username_from_email(email: str) -> str:
 class UserManager(BaseUserManager):
     use_in_migrations = True
 
-    def create_user(self, email='', password=None, **extra_fields):
+    def create_user(self, email=None, password=None, *, username=None, **extra_fields):
         """
         An account needs a username or an email. The email is optional for staff (usernames are the
         main login); with an email and no username, the username is the part before the @ if it is free.
         """
-        email = self.normalize_email(email).lower() if email else ''
-        username = clean_username(extra_fields.pop('username', ''))
+        email = self.normalize_email((email or '').strip()).lower() or None
+        username = clean_username(username) or None
         if not username:
             candidate = username_from_email(email)
-            if candidate and not self.model.objects.filter(username__iexact=candidate).exists():
+            if candidate and not self.filter(username__iexact=candidate).exists():
                 username = candidate
         if not email and not username:
             raise ValueError('A username or an email is required')
@@ -41,6 +41,24 @@ class UserManager(BaseUserManager):
         user.set_password(password)
         user.save(using=self._db)
         return user
+
+    def get_by_natural_key(self, username):
+        return self.get(username__iexact=clean_username(username))
+
+    async def aget_by_natural_key(self, username):
+        return await self.aget(username__iexact=clean_username(username))
+
+    def create_superuser(self, username=None, password=None, **extra_fields):
+        """Create a password account with the application's organization-wide Owner role."""
+        from roles.models import Permission, Role, RolePermission, UserRole
+        from roles.seed import ensure_owner_role
+
+        with transaction.atomic():
+            user = self.create_user(username=username, password=password, **extra_fields)
+            owner_role = ensure_owner_role(Role, RolePermission, Permission)
+            UserRole.objects.create(user=user, role=owner_role, branch=None)
+        return user
+
 
 class User(AbstractBaseUser):
     """
@@ -50,10 +68,10 @@ class User(AbstractBaseUser):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     full_name = models.CharField(max_length=150, db_column='name')
-    # The main login: unique ignoring case, letters/digits/dot/dash/underscore. '' = none yet (then the email logs in).
-    username = models.CharField(max_length=40, blank=True, default='', db_default='')
+    # Accounts without a username can still use their email.
+    username = models.CharField(max_length=40, blank=True, null=True, unique=True)
     # Optional for staff. Unique ignoring case when set (users_email_lower_uq).
-    email = models.EmailField(max_length=254, blank=True, default='', db_default='')
+    email = models.EmailField(max_length=254, blank=True, null=True, unique=True)
     password = models.CharField(max_length=255, db_column='password_hash')
     phone = models.CharField(max_length=30, blank=True)
     is_active = models.BooleanField(default=True)
@@ -76,9 +94,9 @@ class User(AbstractBaseUser):
 
     objects = UserManager()
 
-    USERNAME_FIELD = 'email'
+    USERNAME_FIELD = 'username'
     EMAIL_FIELD = 'email'
-    REQUIRED_FIELDS = ['full_name']
+    REQUIRED_FIELDS = ['full_name']  # email is optional for createsuperuser
 
     class Meta:
         db_table = 'users'
@@ -91,10 +109,16 @@ class User(AbstractBaseUser):
     def __str__(self):
         return f'{self.full_name} <{self.email or self.username}>'
 
+    def save(self, *args, **kwargs):
+        for field in ('email', 'username'):
+            if self.__dict__.get(field) == '':
+                setattr(self, field, None)
+        super().save(*args, **kwargs)
+
     @property
     def audit_name(self):
         """Who an audit row names: the email if there is one, else the username."""
-        return self.email or self.username
+        return self.email or self.username or ''
 
 
 class OwnerGoogleEmail(models.Model):
@@ -138,7 +162,7 @@ class OwnerGoogleEmail(models.Model):
     def is_for(self, user) -> bool:
         """True if `user` signs in through this entry (or, before any sign-in, has its email)."""
         bound = self.bound_user_id()
-        return bound == user.pk if bound else self.email == user.email.strip().lower()
+        return bound == user.pk if bound else self.email == (user.email or '').strip().lower()
 
     def account_is_off(self) -> bool:
         """True if the user this email lets in is switched off (found the way sign-in finds it)."""

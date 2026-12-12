@@ -32,6 +32,12 @@ class MeSerializer(serializers.ModelSerializer):
                   'active_branch_id', 'branches', 'profile_complete', 'verified_email', 'date_joined', 'last_login']
         read_only_fields = fields
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['username'] = data['username'] or ''
+        data['email'] = data['email'] or ''
+        return data
+
     def get_profile_complete(self, user):
         return has_verified_email(user) or not self._access(user).is_owner
 
@@ -235,6 +241,8 @@ class StaffUserSerializer(serializers.ModelSerializer):
     or for one branch. Branch assignments are derived from the branch roles.
     """
     roles = UserRoleSerializer(many=True, source='user_roles')
+    username = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
     password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
     # approval PIN: 4–6 digits sets it, null removes it, "" or absent leaves it as it is
     pin = serializers.CharField(write_only=True, required=False, allow_null=True, allow_blank=True)
@@ -248,6 +256,12 @@ class StaffUserSerializer(serializers.ModelSerializer):
         fields = ['id', 'username', 'email', 'full_name', 'phone', 'is_active', 'password', 'pin', 'has_pin', 'has_password',
                   'is_owner', 'roles', 'date_joined', 'last_login']
         read_only_fields = ['id', 'has_pin', 'has_password', 'is_owner', 'date_joined', 'last_login']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['username'] = data['username'] or ''
+        data['email'] = data['email'] or ''
+        return data
 
     def get_has_pin(self, user):
         return bool(user.pin_hash)
@@ -271,7 +285,7 @@ class StaffUserSerializer(serializers.ModelSerializer):
     def validate_username(self, value):
         value = clean_username(value)
         if not value:
-            return ''
+            return None
         if not USERNAME_RE.match(value):
             raise serializers.ValidationError('Use letters, numbers, dots, dashes or underscores (up to 40).')
         qs = User.objects.filter(username__iexact=value)
@@ -284,7 +298,7 @@ class StaffUserSerializer(serializers.ModelSerializer):
     def validate_email(self, value):
         value = (value or '').strip().lower()
         if not value:
-            return ''
+            return None
         qs = User.objects.filter(email__iexact=value)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)

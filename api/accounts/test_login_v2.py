@@ -4,16 +4,20 @@ the owner editing users, and the guarantee that the previous web app's login sti
 """
 import importlib
 from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
 
-from django.apps import apps
 from django.core import mail
 from django.core.cache import cache
-from django.test import override_settings
+from django.core.management import call_command
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import audit, codes
+from . import audit, codes, owner_access
 from .models import AuditLog, EmailCode, OwnerGoogleEmail, User
 from .test_management import PASSWORD, Base
 from .tests import ACCESS, REFRESH, body
@@ -106,8 +110,10 @@ class UsernameLoginTests(Base):
 
     def test_a_user_without_an_email_logs_in_by_username(self):
         user = User.objects.create_user(username='counter1', password=PASSWORD, full_name='Counter')
-        self.assertEqual(user.email, '')
-        self.assertEqual(login(APIClient(), username='counter1').status_code, 200)
+        self.assertIsNone(user.email)
+        res = login(APIClient(), username='counter1')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(body(res)['email'], '')
 
     def test_errors_are_generic(self):
         wrong = login(APIClient(), username='cashier', password='nope-nope-1')
@@ -131,27 +137,79 @@ class UsernameLoginTests(Base):
     def test_username_is_unique_ignoring_case(self):
         a = User.objects.create_user(username='Dup', password=PASSWORD, full_name='A')
         self.assertEqual(a.username, 'dup')
-        from django.db import IntegrityError, transaction
         with self.assertRaises(IntegrityError), transaction.atomic():
             User.objects.filter(pk=self.staff.pk).update(username='DUP')
 
     def test_two_users_may_have_no_email(self):
-        User.objects.create_user(username='n1', password=PASSWORD, full_name='N1')
-        User.objects.create_user(username='n2', password=PASSWORD, full_name='N2')
+        first = User.objects.create_user(username='n1', password=PASSWORD, full_name='N1')
+        second = User.objects.create_user(username='n2', email='', password=PASSWORD, full_name='N2')
+        self.assertEqual(User.objects.filter(pk__in=[first.pk, second.pk], email__isnull=True).count(), 2)
+
+    def test_email_stays_unique_ignoring_case(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            User.objects.filter(pk=self.staff.pk).update(email=self.owner.email.upper())
+
+    def test_email_only_creation_can_still_log_in_after_a_username_collision(self):
+        other = self.make_user(email='cashier@other.example')
+        self.assertIsNone(other.username)
+        res = login(APIClient(), email=other.email)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(body(res)['username'], '')
+
+    def test_createsuperuser_uses_username_and_grants_the_owner_role(self):
+        with patch.dict('os.environ', {'DJANGO_SUPERUSER_PASSWORD': PASSWORD}):
+            call_command('createsuperuser', interactive=False, username='New.Owner', full_name='New Owner',
+                         stdout=StringIO())
+        owner = User.objects.get(username='new.owner')
+        self.assertIsNone(owner.email)
+        self.assertTrue(owner.check_password(PASSWORD))
+        res = login(APIClient(), username='NEW.OWNER')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(body(res)['is_owner'])
+
+
+class LoginIdentifierMigrationTests(TransactionTestCase):
+    serialized_rollback = True
+    previous = [('accounts', '0005_username')]
+    current = [('accounts', '0006_nullable_login_identifiers')]
+
+    def migrate(self, target):
+        executor = MigrationExecutor(connection)
+        executor.migrate(target)
+        return executor.loader.project_state(target).apps
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.migrate, self.current)
+        self.old_apps = self.migrate(self.previous)
 
     def test_data_migration_fills_usernames_and_skips_clashes(self):
         migration = importlib.import_module('accounts.migrations.0005_username')
+        User = self.old_apps.get_model('accounts', 'User')
         now = timezone.now()
         for i, email in enumerate(['admin@comfort.ae', 'comfort@comfort.ae', 'comfort@other.org', 'bad name@x.com']):
             User.objects.create(email=email, full_name=email, username='', password='!', date_joined=now + timedelta(seconds=i))
         before = {u.email: u.password for u in User.objects.all()}
-        migration.fill_usernames(apps, None)
+        migration.fill_usernames(self.old_apps, None)
         by_email = {u.email: u for u in User.objects.all()}
         self.assertEqual(by_email['admin@comfort.ae'].username, 'admin')
         self.assertEqual(by_email['comfort@comfort.ae'].username, 'comfort')
         self.assertEqual(by_email['comfort@other.org'].username, '')   # clash: keeps its email login
         self.assertEqual(by_email['bad name@x.com'].username, '')      # not a usable username
         self.assertEqual(before, {u.email: u.password for u in User.objects.all()})  # passwords untouched
+
+    def test_blank_identifiers_become_null_and_can_be_restored(self):
+        OldUser = self.old_apps.get_model('accounts', 'User')
+        staff = OldUser.objects.create(username='counter', email='', full_name='Counter', password='!')
+        legacy = OldUser.objects.create(username='', email='counter@other.example', full_name='Legacy', password='!')
+
+        NewUser = self.migrate(self.current).get_model('accounts', 'User')
+        self.assertEqual(NewUser.objects.values_list('username', 'email').get(pk=staff.pk), ('counter', None))
+        self.assertEqual(NewUser.objects.values_list('username', 'email').get(pk=legacy.pk), (None, legacy.email))
+
+        OldUser = self.migrate(self.previous).get_model('accounts', 'User')
+        self.assertEqual(OldUser.objects.values_list('username', 'email').get(pk=staff.pk), ('counter', ''))
+        self.assertEqual(OldUser.objects.values_list('username', 'email').get(pk=legacy.pk), ('', legacy.email))
 
 
 class StaySignedInTests(Base):
@@ -242,11 +300,12 @@ class ForgotPasswordTests(Base):
         super().setUp()
         self.staff = self.make_user(email='cashier@example.com', roles=[(self.cashier, self.dxb)])
         self.anon = APIClient()
+        self.verify_owner()
 
     def verify_owner(self, email=OWNER_INBOX):
         self.owner.verified_email = email
-        self.owner.email_verified_at = timezone.now()
-        self.owner.save()
+        self.owner.email_verified_at = timezone.now() if email else None
+        self.owner.save(update_fields=['verified_email', 'email_verified_at'])
 
     def forgot(self, name):
         return self.anon.post('/api/auth/forgot-password/', {'username': name}, format='json')
@@ -256,7 +315,6 @@ class ForgotPasswordTests(Base):
                               {'username': name, 'code': code, 'new_password': password}, format='json')
 
     def test_staff_code_goes_to_the_owner_not_the_staff_member(self):
-        self.verify_owner()
         res = self.forgot('cashier')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(mail.outbox), 1)
@@ -265,31 +323,34 @@ class ForgotPasswordTests(Base):
         self.assertIn('cashier@example.com', mail.outbox[0].body)  # names the account that asked
 
     def test_owner_code_goes_to_the_owners_verified_email(self):
-        self.verify_owner()
         self.forgot('owner')
         self.assertEqual(mail.outbox[0].to, [OWNER_INBOX])
         self.assertIn('owner@shop.com', mail.outbox[0].body)
 
-    def test_without_a_verified_owner_it_goes_to_the_first_settings_email(self):
-        self.forgot('cashier')
-        self.assertEqual(mail.outbox[0].to, ['fallback@gmail.com'])
-
-    def test_a_removed_bootstrap_address_gets_no_codes(self):
-        OwnerGoogleEmail.objects.create(email='someone-else@gmail.com')  # the owner list exists, without fallback@gmail.com
+    def test_unverified_settings_address_never_receives_a_reset_code(self):
+        self.verify_owner(email='')
+        owner_access.ensure_seeded()
+        self.assertTrue(OwnerGoogleEmail.objects.filter(email='fallback@gmail.com').exists())
         self.forgot('cashier')
         self.assertEqual(len(mail.outbox), 0)
-        OwnerGoogleEmail.objects.create(email='fallback@gmail.com')
-        self.forgot('cashier')
-        self.assertEqual(mail.outbox[0].to, ['fallback@gmail.com'])
+        self.assertFalse(EmailCode.objects.exists())
+        self.assertEqual(AuditLog.objects.get(action=audit.PASSWORD_RESET_REQUESTED).detail, 'no_owner_inbox')
 
-    def test_answer_is_the_same_for_unknown_accounts_and_sends_nothing(self):
+    def test_answer_is_generic_after_the_seeded_allow_list_is_emptied(self):
+        self.verify_owner(email='')
+        owner_access.ensure_seeded()
+        owner_access.remove_email(self.owner, OwnerGoogleEmail.objects.get(email='fallback@gmail.com'))
+        self.assertFalse(OwnerGoogleEmail.objects.exists())
         known, unknown = self.forgot('cashier'), self.forgot('nobody-here')
-        self.assertEqual(known.status_code, unknown.status_code)
+        self.assertEqual(known.status_code, 200)
+        self.assertEqual(unknown.status_code, 200)
         self.assertEqual(known.data, unknown.data)
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(EmailCode.objects.exists())
+        row = AuditLog.objects.get(action=audit.PASSWORD_RESET_REQUESTED)
+        self.assertEqual((row.target, row.detail), (self.staff.email, 'no_owner_inbox'))
 
     def test_full_reset_sets_the_password_ends_sessions_and_is_audited(self):
-        self.verify_owner()
         staff_client = APIClient()
         login(staff_client, username='cashier')
         old_refresh = staff_client.cookies[REFRESH].value
@@ -315,7 +376,6 @@ class ForgotPasswordTests(Base):
         self.assertTrue(AuditLog.objects.filter(action=audit.PASSWORD_RESET_REQUESTED).exists())
 
     def test_owner_can_reset_their_own_password(self):
-        self.verify_owner()
         self.forgot('owner')
         self.assertEqual(self.confirm('owner', code_from_outbox()).status_code, 200)
         self.assertEqual(login(APIClient(), username='owner', password=NEW_PASSWORD).status_code, 200)
@@ -410,7 +470,8 @@ class OwnerEditsUsersTests(Base):
         self.assertEqual(res.status_code, 200, res.data)
         self.staff.refresh_from_db()
         self.assertEqual((self.staff.username, self.staff.full_name, self.staff.phone, self.staff.email),
-                         ('till1', 'New Name', '0501234567', ''))
+                         ('till1', 'New Name', '0501234567', None))
+        self.assertEqual(body(res)['email'], '')
         row = AuditLog.objects.get(action=audit.USER_UPDATED)
         self.assertEqual(row.actor, self.owner)
         for field in ('username', 'email', 'name', 'phone'):

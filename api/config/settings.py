@@ -270,7 +270,3 @@ ORDERS = {
     'READY_TIME': '18:00',      # ready-by time of day
     'DEADSTOCK_DAYS': 45,       # ready but not collected this long: deadstock (receipt terms: 45 days)
 }
-
-# User.email is optional for staff and unique only when set (conditional constraint), so Django's "unique USERNAME_FIELD"
-# check cannot pass. Nothing logs in through Django's own email lookup: accounts/serializers.py finds users by username or email.
-SILENCED_SYSTEM_CHECKS = ['auth.E003']

@@ -111,7 +111,7 @@ class GoogleCallbackView(APIView):
                     user.email_verified_at = timezone.now()
                     user.save(update_fields=['verified_email', 'email_verified_at'])
                 update_last_login(None, user)
-                audit.record(user, audit.OWNER_SIGNED_IN, target=user.email)
+                audit.record(user, audit.OWNER_SIGNED_IN, target=user.audit_name)
         except google.GoogleSignInError as exc:
             logger.warning('Google sign-in failed: %s', exc)
             return self._refuse(FAILED, detail=str(exc))  # our own fixed wording, never a code or token
