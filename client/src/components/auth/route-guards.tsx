@@ -42,9 +42,9 @@ const StaffDashboard = lazy(async () => {
 })
 
 /** Owners land on their business-wide dashboard when entering at the app root. */
-export function DashboardEntry() {
+export function DashboardEntry({ shop = false }: { shop?: boolean }) {
   const { user } = useAuth()
-  if (user?.is_owner) return <Navigate to="/owner/dashboard" replace />
+  if (user?.is_owner && !shop) return <Navigate to="/owner/dashboard" replace />
   return <Suspense fallback={<FullPageSpinner />}><StaffDashboard /></Suspense>
 }
 

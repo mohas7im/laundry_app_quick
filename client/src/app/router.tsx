@@ -30,6 +30,15 @@ export const router = createBrowserRouter([
     hydrateFallbackElement: <FullPageSpinner />,
     children: [
       {
+        element: <RequireOwner />,
+        children: [
+          {
+            path: "owner/dashboard",
+            lazy: lazyPage(() => import("@/features/owner/pages/owner-dashboard-page"), (m) => m.OwnerDashboardPage),
+          },
+        ],
+      },
+      {
         path: "/",
         element: <AppLayout />,
         children: [
@@ -37,6 +46,7 @@ export const router = createBrowserRouter([
             index: true,
             element: <DashboardEntry />,
           },
+          { path: "shop", element: <DashboardEntry shop /> },
 
           // counter
           {
@@ -244,10 +254,6 @@ export const router = createBrowserRouter([
           {
             element: <RequireOwner />,
             children: [
-              {
-                path: "owner/dashboard",
-                lazy: lazyPage(() => import("@/features/owner/pages/owner-dashboard-page"), (m) => m.OwnerDashboardPage),
-              },
               {
                 path: "owner/access",
                 lazy: lazyPage(() => import("@/features/owner/pages/owner-access-page"), (m) => m.OwnerAccessPage),
