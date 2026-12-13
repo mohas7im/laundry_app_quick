@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/errors"
 import type { Page } from "@/lib/api/http"
-import { assistantApi, type Fact, type Idea } from "./api"
+import { assistantApi, type Fact, type FactProposal, type Idea } from "./api"
 
 function useRecords<T>(load: (page: number) => Promise<Page<T>>) {
   const [number, setNumber] = useState(1)
@@ -67,6 +67,23 @@ const factFields = [
   { name: "effective_date", label: "Effective date", length: undefined },
 ] as const
 
+export function FactConfirmation({ fact, onDismiss }: { fact: FactProposal; onDismiss: () => void }) {
+  const editor = useEditor()
+  const [saved, setSaved] = useState(false)
+  return <section className="card assistant-voice" aria-label="Confirm business fact">
+    <h2>{fact.label}</h2>
+    <p>{fact.value}</p>
+    {editor.error && <p role="alert">{editor.error}</p>}
+    {saved ? <p role="status">Saved in Facts, Boss.</p> : <div className="assistant-controls">
+      <Button disabled={editor.busy} onClick={() => void editor.save(async () => {
+        await assistantApi.confirmFact(fact.confirmation)
+        setSaved(true)
+      })}>{editor.busy ? "Saving…" : "Confirm"}</Button>
+      <Button variant="outline" disabled={editor.busy} onClick={onDismiss}>Dismiss</Button>
+    </div>}
+  </section>
+}
+
 export function Facts() {
   const { data, error, refresh } = useRecords(assistantApi.facts)
   const [selected, setSelected] = useState<Fact>()
@@ -105,7 +122,7 @@ export function Facts() {
     </form>
     {error && <p role="alert">{error} <Button variant="outline" onClick={() => refresh()}>Retry</Button></p>}
     {!data && !error && <p role="status">Loading facts…</p>}
-    {data?.items.length === 0 && <p>No facts saved yet.</p>}
+    {data?.items.length === 0 && <p>You can start here, Boss, or tell me a little about the business in Talk &amp; chat.</p>}
     {data?.items.map((fact) => <article className="assistant-record" key={fact.id}>
       <h3>{fact.key}</h3><p>{fact.value}</p><small>{fact.source} · Effective {fact.effective_date}</small>
       <Button variant="outline" disabled={editor.busy}

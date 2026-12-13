@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorMessage } from "@/lib/api/errors"
 import { formatMoney, shopDateFormat } from "@/lib/format"
-import { assistantApi, type Answer, type Chart, type Coverage, type Quick } from "./api"
-import { Facts, Ideas } from "./records"
+import { assistantApi, type Answer, type Chart, type Coverage, type FactProposal, type Quick } from "./api"
+import { FactConfirmation, Facts, Ideas } from "./records"
 import { useVoice } from "./use-voice"
 import "./assistant.css"
 
@@ -17,7 +17,7 @@ const shortcuts: { label: string; key: Quick; prompt: string }[] = [
   { label: "What Needs Attention", key: "attention", prompt: "What needs attention in production, collections and customer activity?" },
 ]
 const statusLabels = {
-  idle: "Talk to the assistant", connecting: "Connecting…", listening: "Listening…",
+  idle: "I'm here, Boss. What's on your mind?", connecting: "Connecting…", listening: "Listening…",
   thinking: "Thinking…", speaking: "Speaking…",
 }
 const stamp = shopDateFormat({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
@@ -61,23 +61,32 @@ export function AssistantPage() {
   const [pending, setPending] = useState("")
   const [error, setError] = useState("")
   const [chart, setChart] = useState<Chart>()
+  const [details, setDetails] = useState<Answer>()
+  const [facts, setFacts] = useState<FactProposal[]>([])
   const [proposal, setProposal] = useState("")
   const audio = useRef<HTMLAudioElement>(null)
   const setAudioStream = useCallback((stream: MediaStream | null) => {
     if (audio.current) audio.current.srcObject = stream
   }, [])
   const playAudio = useCallback(async () => { await audio.current?.play() }, [])
-  const voice = useVoice(setAudioStream, playAudio, setChart)
+  const voice = useVoice(setAudioStream, playAudio, setChart, addFact, setDetails)
+
+  function addFact(fact: FactProposal) {
+    setFacts((current) => [...current.filter(({ key }) => key !== fact.key), fact])
+  }
 
   async function send(prompt: string, quick?: Quick) {
     if (!prompt.trim() || pending) return
     setError("")
     setPending(prompt)
     try {
-      const result = await assistantApi.chat(prompt.trim(), turns.slice(-6).map((turn) => ({
-        role: "user", content: turn.question,
-      })), quick)
-      setTurns((current) => [...current, { question: prompt, result }])
+      const history = turns.slice(-6).flatMap((turn) => [
+        { role: "user" as const, content: turn.question },
+        { role: "assistant" as const, content: turn.result.answer.slice(0, 1500) },
+      ])
+      const result = await assistantApi.chat(prompt.trim(), history, quick)
+      result.fact_proposals?.forEach(addFact)
+      setTurns((current) => [...current, { question: prompt.trim(), result }])
       setQuestion("")
     } catch (reason) {
       setError(getApiErrorMessage(reason, "The assistant is temporarily unavailable. Please try again."))
@@ -115,11 +124,19 @@ export function AssistantPage() {
         {voice.error && <p role="alert">{voice.error}</p>}
         {voice.coverage && <Source {...voice.coverage} />}
       </section>
+      {facts.map((fact) => <FactConfirmation key={fact.confirmation} fact={fact}
+        onDismiss={() => setFacts((current) => current.filter((entry) => entry.confirmation !== fact.confirmation))} />)}
+      {details && <section className="card assistant-voice" aria-label="Details from Talk">
+        <p className="assistant-reply">{details.answer}</p><Source {...details} />
+        {details.charts.map((series, index) => <SalesChart key={index} chart={series} />)}
+      </section>}
       {chart && <section className="card"><SalesChart chart={chart} /></section>}
       <section className="card assistant-chat" aria-label="Chat">
         <div className="assistant-controls">
           {shortcuts.map(({ label, key, prompt }) => <Button key={key} variant="outline"
             disabled={!!pending} onClick={() => void send(prompt, key)}>{label}</Button>)}
+          {turns.length === 0 && <Button variant="outline" disabled={!!pending}
+            onClick={() => void send("What would help you get to know my laundry business?")}>Get to know my laundry</Button>}
         </div>
         {turns.length > 0 && <div className="assistant-turns">
           {turns.map(({ question: prompt, result }, index) => <article className="assistant-turn" key={index}>
@@ -133,7 +150,7 @@ export function AssistantPage() {
         {pending && <p role="status">Thinking about your question…</p>}
         {error && <p role="alert">{error}</p>}
         <form className="assistant-form" onSubmit={submit}>
-          <label htmlFor="assistant-question">Ask about your laundry</label>
+          <label htmlFor="assistant-question">What are we working on, Boss?</label>
           <Textarea id="assistant-question" placeholder="What should I focus on this week?"
             value={question} maxLength={1500} onChange={(event) => setQuestion(event.target.value)} />
           <Button type="submit" disabled={!!pending || !question.trim()}>Send</Button>

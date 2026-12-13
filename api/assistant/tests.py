@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import threading
 from datetime import timedelta
 from decimal import Decimal
@@ -7,6 +9,7 @@ from unittest.mock import patch
 from django.core import mail
 from django.db import connection
 from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 
 from accounts.test_management import Base
 from catalogue.models import PriceList
@@ -15,9 +18,10 @@ from orders.models import Order, OrderStatusHistory
 from reports.test_owner import NOW, at
 
 from .budget import reserve
-from .config import AssistantUnavailable
-from .models import ToolAudit, Usage
-from .tools import TOOLS
+from .config import SYSTEM, AssistantUnavailable
+from .models import BusinessFact, ToolAudit, Usage
+from .onboarding import business_facts
+from .tools import TOOLS, Scope
 
 ROOT = '/api/owner/assistant/'
 SAMPLE_MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
@@ -98,7 +102,7 @@ class AssistantTests(Base):
     def test_staff_is_denied_even_with_branch_role(self):
         staff = self.make_user(roles=[(self.cashier, self.dxb)])
         self.client.force_authenticate(staff)
-        for path in ('chat/', 'voice/', 'voice/usage/', 'tool/', 'facts/', 'ideas/', 'ideas/1/share/'):
+        for path in ('chat/', 'voice/', 'voice/usage/', 'tool/', 'facts/', 'facts/confirm/', 'ideas/', 'ideas/1/share/'):
             self.result(self.client.post(ROOT + path, {}, format='json'), 403)
         self.result(self.client.get(ROOT + 'facts/'), 403)
         self.result(self.client.patch(ROOT + 'facts/1/', {}, format='json'), 403)
@@ -118,6 +122,41 @@ class AssistantTests(Base):
         self.assertEqual(payload['messages'][-1]['content'][0]['tool_use_id'], 'test_call')
         self.assertNotIn(self.customer.name, json.dumps(payload))
         self.assertEqual(list(Usage.objects.values_list('input_tokens', flat=True)), [500, 500])
+
+    @patch('assistant.chat.post_json')
+    def test_chat_keeps_clarification_and_proposes_fact_without_saving(self, provider):
+        provider.side_effect = [
+            {'usage': USAGE, 'stop_reason': 'tool_use', 'content': [{
+                'type': 'tool_use', 'id': 'fact_tool', 'name': 'propose_business_fact',
+                'input': {'key': f'Rent ({self.dxb.code})', 'value': 'AED 8,000.00 monthly'},
+            }]},
+            {'usage': USAGE, 'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'Confirm in Facts, Boss.'}]},
+        ]
+        history = [{'role': 'user', 'content': 'I want to record rent.'},
+                   {'role': 'assistant', 'content': f'How much per month for {self.dxb.name}, Boss?'}]
+        result = self.result(self.client.post(ROOT + f'chat/?branch={self.dxb.pk}', {
+            'question': 'AED 8,000.00 per month', 'history': history,
+        }))
+        self.assertEqual(provider.call_args_list[0].args[2]['messages'][:2], history)
+        self.assertIn('You are in chat.', provider.call_args.args[2]['system'])
+        proposal, = result['fact_proposals']
+        self.assertFalse(BusinessFact.objects.exists())
+        self.assertNotIn(proposal['confirmation'], json.dumps(provider.call_args.args[2]))
+        key = proposal['key']
+        self.assertIn(key, business_facts(Scope(self.dxb.pk))['missing'])
+        body = {'confirmation': proposal['confirmation']}
+        for _ in range(2):
+            saved = self.result(self.client.post(ROOT + 'facts/confirm/', body))
+        self.assertEqual(saved['source'], 'owner')
+        self.assertEqual(saved['effective_date'], timezone.localdate().isoformat())
+        self.assertEqual(saved['history'], [])
+        self.assertIn(key, business_facts(Scope(self.dxb.pk))['saved'])
+        self.assertNotIn(key, business_facts(Scope(self.shj.pk))['saved'])
+
+    def test_prompt_includes_the_ten_manual_tone_scenarios(self):
+        scenarios = re.findall(r'^### \d+\..+\((chat|voice)\)$', SYSTEM, re.MULTILINE)
+        self.assertEqual(scenarios.count('chat'), 5)
+        self.assertEqual(scenarios.count('voice'), 5)
 
     @patch('assistant.chat.post_json')
     def test_quick_sales_includes_verified_chart(self, provider):
@@ -145,7 +184,11 @@ class AssistantTests(Base):
             data = self.result(self.client.post(url, body))
             self.result(self.client.post(url, body), 429)
         mint.assert_called_once()
-        self.assertIn('ask_claude_deep', {tool['name'] for tool in mint.call_args.args[2]['session']['tools']})
+        session = mint.call_args.args[2]['session']
+        self.assertIn('natural rhythm', session['instructions'])
+        self.assertIn('no emojis', session['instructions'])
+        self.assertTrue({'ask_claude_deep', 'business_facts', 'propose_business_fact'} <=
+                        {tool['name'] for tool in session['tools']})
         self.assertEqual(connect.call_args.args[1]['Authorization'], 'Bearer ephemeral-test-secret')
         self.assertNotIn('ephemeral-test-secret', json.dumps(data, default=str))
         lease = str(data['lease'])
@@ -153,6 +196,20 @@ class AssistantTests(Base):
             'lease': lease, 'name': 'orders_backlog', 'arguments': {},
         }, format='json'))
         self.assertEqual(scoped['coverage'], [self.dxb.name])
+        key = f'Rent ({self.dxb.code})'
+        def propose(value):
+            return self.result(self.client.post(ROOT + 'tool/', {
+                'lease': lease, 'name': 'propose_business_fact', 'arguments': {'key': key, 'value': value},
+            }))['confirmation']
+
+        original = propose('AED 8,000.00 monthly')
+        self.assertFalse(BusinessFact.objects.exists())
+        self.result(self.client.post(ROOT + 'facts/confirm/', {'confirmation': original}))
+        update = propose('AED 8,500.00 monthly')
+        stale = propose('AED 8,250.00 monthly')
+        updated = self.result(self.client.post(ROOT + 'facts/confirm/', {'confirmation': update}))
+        self.assertEqual(updated['history'][0]['value'], 'AED 8,000.00 monthly')
+        self.result(self.client.post(ROOT + 'facts/confirm/', {'confirmation': stale}), 400)
         usage = {'lease': lease, 'response_id': 'resp_123', **USAGE}
         for _ in range(2):
             self.result(self.client.post(ROOT + 'voice/usage/', usage))
@@ -161,6 +218,7 @@ class AssistantTests(Base):
         outsider = self.make_user(roles=[(self.owner_role, None)])
         self.client.force_authenticate(outsider)
         self.result(self.client.post(ROOT + 'voice/usage/', usage), 404)
+        self.result(self.client.post(ROOT + 'facts/confirm/', {'confirmation': update}), 400)
         self.as_owner()
         with patch('django.utils.timezone.now', return_value=NOW + timedelta(minutes=3)):
             self.result(self.client.post(ROOT + 'voice/usage/', usage), 404)
@@ -182,6 +240,17 @@ class AssistantTests(Base):
                 self.assertEqual(result['status'], 'shared')
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['reviewer@example.test'])
+
+    @override_settings(MAILERS=SAMPLE_MAILERS)
+    def test_idea_share_uses_salman_default_when_env_is_absent(self):
+        idea = self.result(self.client.post(ROOT + 'ideas/', {
+            'title': 'Signage', 'problem': 'Hard to see', 'proposal': 'Replace sign',
+            'acceptance_criteria': 'Readable from the entrance',
+        }), 201)
+        with patch.dict('os.environ'):
+            os.environ.pop('SALMAN_EMAIL', None)
+            self.result(self.client.post(ROOT + f'ideas/{idea["id"]}/share/'))
+        self.assertEqual(mail.outbox[0].to, ['salmaanfariz00@gmail.com'])
 
 
 class BudgetConcurrencyTests(TransactionTestCase):

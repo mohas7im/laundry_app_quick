@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { getApiErrorMessage } from "@/lib/api/errors"
-import { assistantApi, isChart, type Chart, type Coverage } from "./api"
+import { assistantApi, isChart, type Answer, type Chart, type Coverage, type FactProposal } from "./api"
 
 type VoiceState = "idle" | "connecting" | "listening" | "thinking" | "speaking"
 type RealtimeEvent = {
@@ -29,6 +29,8 @@ export function useVoice(
   setAudioStream: (stream: MediaStream | null) => void,
   playAudio: () => Promise<void>,
   onChart: (chart: Chart) => void,
+  onFact: (proposal: FactProposal) => void,
+  onDetails: (details: Answer) => void,
 ) {
   const active = useRef<Connection>(null)
 
@@ -95,7 +97,14 @@ export function useVoice(
         if (call.turnTools >= 5) return { error: "This reply reached its tool limit." }
         call.turnTools += 1
         const result = await assistantApi.tool(lease, tool.name, JSON.parse(tool.arguments), call.abort.signal)
-        if (active.current === call && isChart(result)) onChart(result)
+        if (active.current !== call) return result
+        if (isChart(result)) onChart(result)
+        if (tool.name === "propose_business_fact") {
+          const proposal = result as FactProposal
+          onFact(proposal)
+          return { key: proposal.key, label: proposal.label, value: proposal.value }
+        }
+        if (tool.name === "ask_claude_deep") onDetails(result as Answer)
         return result
       } catch (reason) {
         return { error: getApiErrorMessage(reason, "That information is temporarily unavailable.") }
