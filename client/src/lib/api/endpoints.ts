@@ -35,6 +35,7 @@ export const ENDPOINTS = {
   },
   owner: {
     dashboard: crud("/api/owner/dashboard"),
+    assistant: "/api/owner/assistant/",
     googleEmails: crud("/api/owner/google-emails"),
     setPassword: (userId: Id) => `/api/owner/users/${userId}/set-password/`,
   },
