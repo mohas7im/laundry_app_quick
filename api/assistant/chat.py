@@ -70,7 +70,7 @@ def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = Fa
             charts.append(data)
     for _ in range(MAX_TOOL_CALLS + 1):
         choice = {'type': 'none'} if remaining == 0 else {'type': 'auto'}
-        payload = {'model': model, 'max_tokens': MAX_OUTPUT, 'system': system, 'messages': messages,
+        payload = {'model': model, 'max_tokens': MAX_OUTPUT, 'system': system, 'messages': messages.copy(),
                    'tools': tools, 'tool_choice': choice, 'output_config': {'effort': 'medium' if deep else 'low'}}
         response = claude_call(user, key, payload, deadline)
         blocks = response['content']

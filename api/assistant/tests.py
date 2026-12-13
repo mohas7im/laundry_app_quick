@@ -136,7 +136,7 @@ class AssistantTests(Base):
                    {'role': 'assistant', 'content': f'How much per month for {self.dxb.name}, Boss?'}]
         result = self.result(self.client.post(ROOT + f'chat/?branch={self.dxb.pk}', {
             'question': 'AED 8,000.00 per month', 'history': history,
-        }))
+        }, format='json'))
         self.assertEqual(provider.call_args_list[0].args[2]['messages'][:2], history)
         self.assertIn('You are in chat.', provider.call_args.args[2]['system'])
         proposal, = result['fact_proposals']
@@ -200,7 +200,7 @@ class AssistantTests(Base):
         def propose(value):
             return self.result(self.client.post(ROOT + 'tool/', {
                 'lease': lease, 'name': 'propose_business_fact', 'arguments': {'key': key, 'value': value},
-            }))['confirmation']
+            }, format='json'))['confirmation']
 
         original = propose('AED 8,000.00 monthly')
         self.assertFalse(BusinessFact.objects.exists())
@@ -254,6 +254,8 @@ class AssistantTests(Base):
 
 
 class BudgetConcurrencyTests(TransactionTestCase):
+    serialized_rollback = True  # Preserve migration data for the other PostgreSQL locking tests.
+
     def test_two_workers_cannot_spend_the_same_budget(self):
         barrier = threading.Barrier(2)
         outcomes = []
