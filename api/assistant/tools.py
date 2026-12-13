@@ -16,10 +16,12 @@ from reports.dashboard_charts import sales_series
 from reports.owner_queries import _orders, compared_periods
 from reports.owner_views import snapshot
 
+from .catalogue_reads import price_list, services
 from .customer_reads import customer_profile, find_customers, lapsed_customers, money_due_by_customer, top_customers
 from .models import ToolAudit
 from .order_reads import find_orders, order_detail
 from .pages import PAGE
+from .staff_reads import staff_performance
 
 PERIODS = ('today', 'week', 'month')
 COMPARISONS = {'today': 'last_weekday', 'week': 'last_week', 'month': 'last_month'}
@@ -217,6 +219,13 @@ TOOLS = {
                          'Select a section and page_number to continue.',
                          {'order_id': ID, 'section': choices('items', 'history', 'payments', 'upcharges', 'notes'),
                           'page_number': PAGE}, ('section', 'page_number')),
+    'staff_performance': Tool(staff_performance, 'Named intake, status changes, cash, discounts, edits and cash-up.',
+                              {'period': PERIOD, 'page_number': PAGE}, ('page_number',)),
+    'price_list': Tool(price_list, 'Catalogue prices in AED, optionally for one price list or item name. '
+                       'Use section lists for the names and IDs of price lists.',
+                       {'price_list_id': ID, 'query': QUERY, 'section': choices('prices', 'lists'), 'page_number': PAGE},
+                       ('price_list_id', 'query', 'section', 'page_number')),
+    'services': Tool(services, 'Catalogue services and configured ready days.', {'page_number': PAGE}, ('page_number',)),
 }
 
 

@@ -2,7 +2,21 @@
 
 The Boss app at `/owner#assistant` adds screen-on Talk, chat, Sales, Money Due and What Needs Attention shortcuts, sales charts, editable dated facts with history, and idea drafts with an explicit email confirmation.
 
-The seven read-only tools expose aggregate data. Owner access is organization-wide, as in Boss. The tool and chat APIs accept an optional `?branch=<uuid>`. Voice tools inherit the branch selected on session creation. Tool answers include the branch list and Dubai timestamp. Facts and drafts are organization-wide Owner records. Customer, staff, order and invoice identifiers stay out of tool output and audit payloads. Free-form questions and voice go directly to the respective AI providers through the application workflow. Avoid including personal information in questions or idea drafts.
+Salman approved detailed, read-only business access for the Owner Assistant. Claude chat and deep analysis and OpenAI Realtime Talk can receive scoped customer contacts, orders, payments, notes, staff activity and catalogue data from allowlisted tools. Questions and voice go to the respective providers through the application workflow. Tool responses include branch coverage and a Dubai timestamp. Talk can say names and amounts and reads phone numbers aloud only when Boss explicitly asks.
+
+## Owner business tools
+
+| Tools | What Boss can look up |
+| --- | --- |
+| `find_customers`, `customer_profile` | Name, phone or company search and account details, recent orders, payments and notes |
+| `top_customers`, `lapsed_customers`, `money_due_by_customer` | Contact lists ranked by invoiced spend, orders or open balance, lapsed customers, and oldest open balances with optional aging |
+| `find_orders`, `order_detail` | Status, inclusive Dubai dates, customer and branch filters, workshop overdue flag, items and prices, staff and history, payments, upcharges and notes |
+| `staff_performance` | Named intake, ready and collection events, cash received and refunded, current discounts on orders taken, edit counts and differences on counted closed shifts |
+| `price_list`, `services` | Shared price lists, item and service prices, express and minimum prices, and service ready days |
+
+Owner access is organization-wide, as in Boss. The tool and chat APIs accept an optional `?branch=<uuid>`. Talk uses the branch selected when its session opened. An order filter can narrow that scope. A scoped customer is visible if registered at the branch or served there. The profile and financial figures use orders from the selected branch, including payment activity on those orders. Customer spending and receivables exclude cancellations. Spend is the sum of invoiced totals after discounts, including VAT. The company name comes from the company customer's name field. The catalogue and the owner-confirmed Facts and Ideas are organization-wide.
+
+Detailed collections return up to five rows per page. Profiles and order details include the first page of each section and accept a section name and `page_number` for more. Free-text notes and addresses return up to 600 characters per page. The audit records the tool name, owner, scope, outcome, and approved argument metadata. Free text and record IDs are represented by their presence, keeping phone numbers, tool results and model responses out of app logs. Migration `assistant.0003_toolaudit_arguments_summary` adds a defaulted JSON column and preserves existing audit rows on apply.
 
 ## Plan v2 summary
 
@@ -41,12 +55,12 @@ Realtime rates are listed in `api/assistant/config.py`. The existing `gpt-realti
 2. Install frontend dependencies with `npm ci --include=dev` and run `npm run lint` and `npm run build` from `client/`.
 3. For an HTTPS pilot, apply normal migrations, configure test provider keys and SMTP, and use an Owner account. Compare the three shortcuts against the other Boss tabs. Ask a follow-up and check branch coverage and freshness. Edit a fact and review its history. Save and share an idea and check delivery to a controlled test address.
 4. Open the pilot on iPhone Safari, connect AirPods or Bluetooth, allow microphone access, and check the listening, speaking, stop, route-change and reconnect flows. Repeat with missing AI keys and a zero budget. Verify that staff cannot open the Assistant and that the other Boss tabs load normally.
-5. In chat and Talk, ask for a vague plan, answer the clarification, and run the ten tone scenarios. Give a fictional rent, confirm it, then say “change that” and check the new value and history. Start a new session and check that Boss is asked about a different missing fact. Use aggregate staffing and B2B information in the pilot.
+5. In chat and Talk, ask for a vague plan, answer the clarification, and run the ten tone scenarios. Give a fictional rent, confirm it, then say “change that” and check the new value and history. Start a new session and check that Boss is asked about a different missing fact. Use fictional customer and staff records. In Talk, ask for a call list and check that it speaks names and amounts without saying phone numbers. Then explicitly ask it to read one fictional number aloud.
 
 ## Known limits
 
 - Voice is screen-on only. The UI ends a call after two minutes and limits model responses. The server limits each voice lease to 15 tool calls. The server exchanges a short-lived OpenAI secret for a single SDP answer. Django meters audio and text separately, deduplicates reports, and counts voice spend toward both caps. When reported spend exceeds the session reserve, the app ends Talk and offers chat. OpenAI WebRTC media goes directly from the browser to OpenAI. The browser reports usage and closes the connection, so charges can accrue before a report reaches Django. Test provider calls and real iPhone audio routing need a pilot check.
-- The release branch has no driver activity records. The activity tool reports aggregate intake and order status changes. The turnaround figure uses completed orders with recorded ready times.
+- The release branch has no pickup or delivery attribution by driver. Staff performance covers recorded counter, production and cash-up activity. The turnaround figure uses completed orders with recorded ready times.
 - Facts and idea drafts are stored in Django. The providers can read confirmed interview facts and prepare proposals. Boss confirms through the app before Django saves a fact. Break-even, market research and proactive briefs are later phases.
 - Chat history is kept in the current tab, with up to six recent exchanges supplied for context. Claude admission reserves an upper estimate before each call, including tool framing, and settles against reported usage. Unconfirmed requests retain their reservation.
 - Shares are limited to 10 attempts per owner per rolling 24 hours. Chat allows 10 requests per minute and tools allow 60 per minute. Sharing serializes repeated submissions. An ambiguous SMTP outcome can require an operator to check delivery before retrying.
