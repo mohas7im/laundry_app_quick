@@ -1,0 +1,208 @@
+import json
+import threading
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.core import mail
+from django.db import connection
+from django.test import TransactionTestCase, override_settings
+
+from accounts.test_management import Base
+from catalogue.models import PriceList
+from customers.models import Customer
+from orders.models import Order, OrderStatusHistory
+from reports.test_owner import NOW, at
+
+from .budget import reserve
+from .config import AssistantUnavailable
+from .models import ToolAudit, Usage
+from .tools import TOOLS
+
+ROOT = '/api/owner/assistant/'
+SAMPLE_MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
+ENV = {'ANTHROPIC_API_KEY': 'test-key', 'OPENAI_API_KEY': 'test-key',
+       'ASSISTANT_DAILY_USD': '3', 'ASSISTANT_MONTHLY_USD': '25',
+       'ASSISTANT_MODEL': 'claude-sonnet-5-5', 'REALTIME_MODEL': 'gpt-realtime'}
+USAGE = {'input_tokens': 500, 'output_tokens': 20}
+
+
+class AssistantTests(Base):
+    def setUp(self):
+        super().setUp()
+        for patcher in (patch('django.utils.timezone.now', return_value=NOW), patch.dict('os.environ', ENV)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.as_owner()
+        self.price_list = PriceList.objects.create(name='Example')
+        self.customer = Customer.objects.create(
+            name='Synthetic Customer', phone='+971500001234', branch=self.dxb)
+        Customer.objects.filter(pk=self.customer.pk).update(created_at=at(12, 1))
+
+    def order(self, number, branch, total, paid):
+        order = Order.objects.create(
+            number=number, branch=branch, customer=self.customer, price_list=self.price_list, ready_by=at(12, 12),
+            subtotal=total, total=total, vat_amount=0, paid_amount=paid, created_by=self.owner,
+            status=Order.Status.READY, ready_at=at(12, 8),
+        )
+        Order.objects.filter(pk=order.pk).update(created_at=at(12, 7))
+        return order
+
+    def tool(self, name, args=None, query=''):
+        return self.client.post(ROOT + 'tool/' + query, {'name': name, 'arguments': args or {}}, format='json')
+
+    def result(self, response, expected=200):
+        self.assertEqual(response.status_code, expected, response.data)
+        return response.data['data']
+
+    def test_aggregate_tools_match_boss_for_same_snapshot_scope(self):
+        order = self.order('Synthetic-invoice', self.dxb, '115.00', '15.00')
+        self.order('Synthetic-outside', self.shj, '999.00', '100.00')
+        moved = OrderStatusHistory.objects.create(order=order, changed_by=self.owner, status=Order.Status.READY)
+        OrderStatusHistory.objects.filter(pk=moved.pk).update(changed_at=at(12, 8))
+        query = f'?branch={self.dxb.pk}'
+        boss = self.result(self.client.get('/api/owner/dashboard/' + query))
+        args = {'sales_summary': {'period': 'month'}, 'sales_trend': {'period': 'month', 'granularity': 'day'},
+                'money_due': {'aging': True}, 'staff_activity': {'period': 'week'}}
+        data = {}
+        for name in TOOLS:
+            response = self.result(self.tool(name, args.get(name), query))
+            self.assertEqual(response['coverage'], [self.dxb.name])
+            self.assertEqual(response['as_of'], boss['as_of'])
+            payload = json.dumps(response)
+            for private in (self.customer.name, self.customer.phone, str(self.customer.pk),
+                            order.number, str(order.pk), self.owner.email, self.shj.name):
+                self.assertNotIn(private, payload)
+            data[name] = response['data']
+
+        self.assertEqual(data['sales_summary']['sales'], '115.00')
+        for key, value in boss['periods']['month'].items():
+            self.assertEqual(data['sales_summary'][key], value)
+        self.assertEqual(data['sales_trend']['points'], boss['charts']['month'])
+        self.assertEqual(data['money_due']['amount'], boss['receivables']['amount'])
+        self.assertEqual(list(data['money_due']['aging'].values()), boss['receivables']['aging'])
+        self.assertEqual(data['customers_summary']['served'], boss['periods']['month']['customers'])
+        self.assertEqual(data['customers_summary']['returning'], boss['people']['returning'])
+        self.assertEqual(data['customers_summary']['lapsed'], boss['customers']['lapsed'])
+        self.assertEqual(data['orders_backlog']['ready'], boss['shop']['ready'])
+        self.assertEqual(data['staff_activity']['marked_ready'], 1)
+        self.assertEqual(ToolAudit.objects.filter(user=self.owner, scope=str(self.dxb.pk), outcome='ok').count(), 7)
+
+    def test_unknown_tool_and_injected_scope_are_rejected(self):
+        self.result(self.tool('customer_export'), 400)
+        self.result(self.tool('sales_summary', {'period': 'month', 'branch': str(self.shj.pk)}), 400)
+        self.result(self.tool('money_due', {'aging': 'true'}), 400)
+        self.result(self.tool('orders_backlog', query='?branch=missing'), 400)
+        self.assertSetEqual(set(ToolAudit.objects.values_list('name', flat=True)), {'unknown', 'sales_summary', 'money_due'})
+
+    def test_staff_is_denied_even_with_branch_role(self):
+        staff = self.make_user(roles=[(self.cashier, self.dxb)])
+        self.client.force_authenticate(staff)
+        for path in ('chat/', 'voice/', 'voice/usage/', 'tool/', 'facts/', 'ideas/', 'ideas/1/share/'):
+            self.result(self.client.post(ROOT + path, {}, format='json'), 403)
+        self.result(self.client.get(ROOT + 'facts/'), 403)
+        self.result(self.client.patch(ROOT + 'facts/1/', {}, format='json'), 403)
+
+    @patch('assistant.chat.post_json')
+    def test_chat_round_trip_and_token_meter(self, provider):
+        self.order('Synthetic-order', self.dxb, '100.00', '0.00')
+        provider.side_effect = [
+            {'usage': USAGE, 'stop_reason': 'tool_use', 'content': [
+                {'type': 'tool_use', 'id': 'test_call', 'name': 'money_due', 'input': {'aging': True}}]},
+            {'usage': USAGE, 'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'AED 100.00 is due.'}]},
+        ]
+        result = self.result(self.client.post(ROOT + f'chat/?branch={self.dxb.pk}', {'question': 'Money due?'}))
+        self.assertEqual(result['coverage'], [self.dxb.name])
+        self.assertIn('100.00', result['answer'])
+        payload = provider.call_args.args[2]
+        self.assertEqual(payload['messages'][-1]['content'][0]['tool_use_id'], 'test_call')
+        self.assertNotIn(self.customer.name, json.dumps(payload))
+        self.assertEqual(list(Usage.objects.values_list('input_tokens', flat=True)), [500, 500])
+
+    @patch('assistant.chat.post_json')
+    def test_quick_sales_includes_verified_chart(self, provider):
+        provider.return_value = {'usage': USAGE, 'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'Sales.'}]}
+        data = self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?', 'quick': 'sales'}))
+        self.assertEqual(len(data['charts'][0]['data']['points']), 7)
+        self.assertEqual(provider.call_args.args[2]['tool_choice']['type'], 'auto')
+
+    @patch('assistant.chat.post_json')
+    def test_chat_caps_and_unconfigured_keys(self, provider):
+        with patch.dict('os.environ', {'ASSISTANT_DAILY_USD': '0'}):
+            self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}), 429)
+        with patch.dict('os.environ', {'ASSISTANT_MONTHLY_USD': '0'}):
+            self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}), 429)
+        with patch.dict('os.environ', {'ANTHROPIC_API_KEY': ''}):
+            self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}), 503)
+        provider.assert_not_called()
+
+    @patch('assistant.realtime.post', return_value=b'v=0\r\ntest answer')
+    @patch('assistant.realtime.post_json', return_value={'value': 'ephemeral-test-secret'})
+    def test_voice_scope_budget_and_idempotent_usage(self, mint, connect):
+        body = {'sdp': 'v=0\r\nsynthetic SDP offer\r\n'}
+        url = ROOT + f'voice/?branch={self.dxb.pk}'
+        with patch.dict('os.environ', {'ASSISTANT_MONTHLY_USD': '0.50'}):
+            data = self.result(self.client.post(url, body))
+            self.result(self.client.post(url, body), 429)
+        mint.assert_called_once()
+        self.assertIn('ask_claude_deep', {tool['name'] for tool in mint.call_args.args[2]['session']['tools']})
+        self.assertEqual(connect.call_args.args[1]['Authorization'], 'Bearer ephemeral-test-secret')
+        self.assertNotIn('ephemeral-test-secret', json.dumps(data, default=str))
+        lease = str(data['lease'])
+        scoped = self.result(self.client.post(ROOT + f'tool/?branch={self.shj.pk}', {
+            'lease': lease, 'name': 'orders_backlog', 'arguments': {},
+        }, format='json'))
+        self.assertEqual(scoped['coverage'], [self.dxb.name])
+        usage = {'lease': lease, 'response_id': 'resp_123', **USAGE}
+        for _ in range(2):
+            self.result(self.client.post(ROOT + 'voice/usage/', usage))
+        row = Usage.objects.get(pk=lease)
+        self.assertEqual((row.input_tokens, row.output_tokens, row.usd), (500, 20, Decimal('0.50')))
+        outsider = self.make_user(roles=[(self.owner_role, None)])
+        self.client.force_authenticate(outsider)
+        self.result(self.client.post(ROOT + 'voice/usage/', usage), 404)
+        self.as_owner()
+        with patch('django.utils.timezone.now', return_value=NOW + timedelta(minutes=3)):
+            self.result(self.client.post(ROOT + 'voice/usage/', usage), 404)
+
+    @override_settings(MAILERS=SAMPLE_MAILERS)
+    def test_fact_history_and_idea_share(self):
+        fact = self.result(self.client.post(ROOT + 'facts/', {
+            'key': 'Pressing goal', 'value': '20', 'source': 'Owner', 'effective_date': '2026-12-01',
+        }), 201)
+        updated = self.result(self.client.patch(ROOT + f'facts/{fact["id"]}/', {'value': '30'}))
+        self.assertEqual(updated['history'][0]['value'], '20')
+        idea = self.result(self.client.post(ROOT + 'ideas/', {
+            'title': 'Review signage', 'problem': 'Hard to see', 'proposal': 'Replace sign',
+            'acceptance_criteria': 'Readable near the entrance',
+        }), 201)
+        with patch.dict('os.environ', {'SALMAN_EMAIL': 'reviewer@example.test'}):
+            for _ in range(2):
+                result = self.result(self.client.post(ROOT + f'ideas/{idea["id"]}/share/'))
+                self.assertEqual(result['status'], 'shared')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['reviewer@example.test'])
+
+
+class BudgetConcurrencyTests(TransactionTestCase):
+    def test_two_workers_cannot_spend_the_same_budget(self):
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def admit():
+            try:
+                barrier.wait(timeout=5)
+                reserve(None, 'test-model', Decimal('0.50'))
+                outcomes.append('admitted')
+            except AssistantUnavailable:
+                outcomes.append('denied')
+            finally:
+                connection.close()
+
+        with patch.dict('os.environ', {'ASSISTANT_DAILY_USD': '0.50', 'ASSISTANT_MONTHLY_USD': '25'}):
+            workers = [threading.Thread(target=admit) for _ in range(2)]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join(timeout=10)
+        self.assertCountEqual(outcomes, ['admitted', 'denied'])

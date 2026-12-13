@@ -3,6 +3,7 @@ from django.urls import include, path
 from accounts.urls import auth_urlpatterns
 
 urlpatterns = [
+    path('api/owner/assistant/', include('assistant.urls')),
     path('api/auth/', include(auth_urlpatterns)),
     path('api/', include('accounts.urls')),    # /api/users/
     path('api/', include('branches.urls')),    # /api/branches/

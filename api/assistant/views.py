@@ -1,0 +1,168 @@
+import os
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import serializers
+from rest_framework.views import APIView
+
+from accounts.access import IsOwner
+from common.pagination import Pagination
+from common.results import BaseResult
+from reports.owner_views import _branch_id
+
+from .budget import record_voice_usage
+from .chat import answer
+from .config import AssistantUnavailable
+from .models import BusinessFact, IdeaDraft
+from .onboarding import confirm_fact
+from .realtime import start_voice, voice_lease, voice_tool
+from .records import FactSerializer, IdeaSerializer, share_idea
+from .tools import Scope, run_tool
+
+
+class OwnerAssistantView(APIView):
+    permission_classes = (IsOwner,)
+
+    def handle_exception(self, exc: Exception):
+        if isinstance(exc, AssistantUnavailable):
+            return BaseResult.failure(exc.code, str(exc)).to_response()
+        return super().handle_exception(exc)
+
+
+def validated(serializer_type, request) -> dict:
+    serializer = serializer_type(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data
+
+
+class Turn(serializers.Serializer):
+    role = serializers.ChoiceField(choices=('user', 'assistant'))
+    content = serializers.CharField(max_length=1500)
+
+
+class ChatInput(serializers.Serializer):
+    question = serializers.CharField(max_length=1500)
+    deep = serializers.BooleanField(default=False)
+    history = Turn(many=True, max_length=12, default=list)
+    quick = serializers.ChoiceField(choices=('sales', 'money', 'attention'), required=False)
+
+
+QUICK_TOOLS = {
+    'sales': ('sales_trend', {'period': 'week', 'granularity': 'day'}),
+    'money': ('money_due', {'aging': True}),
+    'attention': ('orders_backlog', {}),
+}
+
+
+class ChatView(OwnerAssistantView):
+    def post(self, request):
+        data = validated(ChatInput, request)
+        scope = Scope(_branch_id(request))
+        return BaseResult.ok(answer(request.user, scope, data['question'], scope.coverage(timezone.localtime()),
+                                    deep=data['deep'], history=data['history'],
+                                    prefetch=QUICK_TOOLS.get(data.get('quick')))).to_response()
+
+
+class SdpInput(serializers.Serializer):
+    sdp = serializers.CharField(min_length=20, max_length=24_000, trim_whitespace=False)
+
+
+class VoiceView(OwnerAssistantView):
+    def post(self, request):
+        sdp = validated(SdpInput, request)['sdp']
+        if not sdp.startswith('v=0'):
+            raise serializers.ValidationError({'sdp': 'A valid WebRTC offer is required.'})
+        return BaseResult.ok(start_voice(request.user, Scope(_branch_id(request)), sdp)).to_response(
+            headers={'Cache-Control': 'no-store'})
+
+
+class ToolInput(serializers.Serializer):
+    name = serializers.CharField(max_length=40)
+    arguments = serializers.DictField()
+    lease = serializers.UUIDField(required=False)
+
+
+class ToolView(OwnerAssistantView):
+    def post(self, request):
+        data = validated(ToolInput, request)
+        name, arguments = data['name'], data['arguments']
+        if 'lease' in data:
+            result = voice_tool(request.user, voice_lease(request.user, data['lease']), name, arguments)
+        else:
+            result = run_tool(name, arguments, request.user, Scope(_branch_id(request)))
+        return BaseResult.ok(result).to_response()
+
+
+class UsageInput(serializers.Serializer):
+    lease = serializers.UUIDField()
+    response_id = serializers.RegexField(r'\A[A-Za-z0-9_-]+\Z', max_length=100)
+    input_tokens = serializers.IntegerField(min_value=0, max_value=128_000)
+    output_tokens = serializers.IntegerField(min_value=0, max_value=4096)
+
+
+class VoiceUsageView(OwnerAssistantView):
+    # No branch data is returned. A session's usage is scoped to the owner who started it.
+    def post(self, request):
+        data = validated(UsageInput, request)
+        lease = voice_lease(request.user, data.pop('lease'))
+        record_voice_usage(lease, data['response_id'], data['input_tokens'], data['output_tokens'])
+        return BaseResult.ok().to_response()
+
+
+class RecordPage(Pagination):
+    always_paginate = True
+
+
+class RecordsView(OwnerAssistantView):
+    # Owner-confirmed facts and owner-authored ideas are organization-wide business records.
+    model = None
+    serializer_class = None
+
+    def get(self, request):
+        pager = RecordPage()
+        rows = pager.paginate_queryset(self.model.objects.all(), request)
+        return BaseResult.ok(pager.get_paginated_response(self.serializer_class(rows, many=True).data).data).to_response()
+
+    def post(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return BaseResult.ok(serializer.data).to_response(status=201)
+
+
+class FactsView(RecordsView):
+    model = BusinessFact
+    serializer_class = FactSerializer
+
+
+class ConfirmFactInput(serializers.Serializer):
+    confirmation = serializers.CharField(max_length=9000)
+
+
+class ConfirmFactView(OwnerAssistantView):
+    # Facts are organization-wide Owner records. The proposal is bound to the confirming owner.
+    def post(self, request):
+        token = validated(ConfirmFactInput, request)['confirmation']
+        return BaseResult.ok(FactSerializer(confirm_fact(request.user, token)).data).to_response()
+
+
+class FactView(OwnerAssistantView):
+    @transaction.atomic
+    def patch(self, request, pk: int):
+        fact = get_object_or_404(BusinessFact.objects.select_for_update(), pk=pk)
+        serializer = FactSerializer(fact, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return BaseResult.ok(serializer.data).to_response()
+
+
+class IdeasView(RecordsView):
+    model = IdeaDraft
+    serializer_class = IdeaSerializer
+
+
+class ShareView(OwnerAssistantView):
+    def post(self, request, pk: int):
+        recipient = os.getenv('SALMAN_EMAIL', 'salmaanfariz00@gmail.com')
+        return BaseResult.ok(IdeaSerializer(share_idea(pk, recipient)).data).to_response()

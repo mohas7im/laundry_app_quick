@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'orders',
     'cashier',
     'reports',
+    'assistant',
     'company',
 ]
 
