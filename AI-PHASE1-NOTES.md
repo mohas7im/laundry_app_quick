@@ -26,7 +26,7 @@ Phase 1 brings the owner-only Assistant tab into the Boss app with screen-on Tal
 | `REALTIME_MODEL` | OpenAI Realtime model | `gpt-realtime` |
 | `ASSISTANT_DAILY_USD` | Shared daily admission budget, Dubai time | 3 |
 | `ASSISTANT_MONTHLY_USD` | Shared calendar-month admission budget, Dubai time | 25 |
-| `SALMAN_EMAIL` | Recipient of owner-confirmed idea shares | `salmaanfariz00@gmail.com` |
+| `SALMAN_EMAIL` | Recipient of owner-confirmed idea shares | Sharing unavailable |
 
 Use the existing Django `MAILERS` SMTP setup for real email. The supported Claude model rates are listed in `api/assistant/chat.py`. A zero budget disables model admission. Keep provider keys on the backend.
 
