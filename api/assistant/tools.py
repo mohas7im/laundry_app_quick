@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from django.db.models import Avg, Count, F, Q
+from django.db.models import Avg, Count, Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -29,7 +29,9 @@ class Scope:
         branches = Branch.objects.all()  # IsOwner has organization-wide access, as in the Boss reports.
         if self.branch_id is not None:
             branches = branches.filter(pk=self.branch_id)
-        return {'coverage': list(branches.values_list('name', flat=True)), 'as_of': now.isoformat()}
+        branches = branches.filter(Exists(Order.objects.filter(branch_id=OuterRef('pk'), created_at__lt=now)))
+        return {'coverage': list(branches.values_list('name', flat=True)), 'as_of': now.isoformat(),
+                'coverage_note': 'Data from this software only.'}
 
     @property
     def audit_scope(self) -> str:

@@ -2,7 +2,7 @@ import { ENDPOINTS } from "@/lib/api/endpoints"
 import { http, type Page } from "@/lib/api/http"
 
 const path = ENDPOINTS.owner.assistant
-export type Coverage = { coverage: string[]; as_of: string }
+export type Coverage = { coverage: string[]; as_of: string; coverage_note?: string }
 export type Point = { date: string; sales: string }
 export type Chart = Coverage & { data: { period: string; granularity: string; points: Point[] } }
 export type FactProposal = { key: string; label: string; value: string; confirmation: string }
@@ -20,6 +20,16 @@ export function isChart(value: unknown): value is Chart {
   return !!data && typeof data === "object" && "points" in data && Array.isArray(data.points)
 }
 
+export type VoiceUsage = {
+  input_tokens: number
+  output_tokens: number
+  input_token_details?: {
+    audio_tokens?: number
+    cached_tokens_details?: { text_tokens?: number; audio_tokens?: number }
+  }
+  output_token_details?: { audio_tokens?: number }
+}
+
 export const assistantApi = {
   chat: (question: string, history: { role: "user" | "assistant"; content: string }[], quick?: Quick) =>
     http.post<Answer>(path + "chat/", { question, history, quick }, { timeout: 48_000 }),
@@ -27,8 +37,17 @@ export const assistantApi = {
     http.post<Voice>(path + "voice/", { sdp }, { signal, timeout: 22_000 }),
   tool: (lease: string, name: string, args: Record<string, unknown>, signal: AbortSignal) =>
     http.post<unknown>(path + "tool/", { lease, name, arguments: args }, { signal, timeout: 48_000 }),
-  usage: (lease: string, responseId: string, input: number, output: number) =>
-    http.post(path + "voice/usage/", { lease, response_id: responseId, input_tokens: input, output_tokens: output }),
+  usage: (lease: string, responseId: string, usage: VoiceUsage) =>
+    http.post(path + "voice/usage/", {
+      lease,
+      response_id: responseId,
+      input_tokens: usage.input_tokens,
+      output_tokens: usage.output_tokens,
+      input_audio_tokens: usage.input_token_details?.audio_tokens,
+      output_audio_tokens: usage.output_token_details?.audio_tokens,
+      cached_text_tokens: usage.input_token_details?.cached_tokens_details?.text_tokens,
+      cached_audio_tokens: usage.input_token_details?.cached_tokens_details?.audio_tokens,
+    }),
   facts: (page: number) => http.get<Page<Fact>>(path + "facts/", { params: { page_number: page, page_size: 20 } }),
   confirmFact: (confirmation: string) => http.post<Fact>(path + "facts/confirm/", { confirmation }),
   saveFact: (value: FactInput, id?: number) => id

@@ -17,9 +17,9 @@ from customers.models import Customer
 from orders.models import Order, OrderStatusHistory
 from reports.test_owner import NOW, at
 
-from .budget import reserve
+from .budget import VOICE_BUDGET_MESSAGE, reserve
 from .config import SYSTEM, AssistantUnavailable
-from .models import BusinessFact, ToolAudit, Usage
+from .models import BusinessFact, ToolAudit, Usage, VoiceLease
 from .onboarding import business_facts
 from .tools import TOOLS, Scope
 
@@ -27,7 +27,8 @@ ROOT = '/api/owner/assistant/'
 SAMPLE_MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
 ENV = {'ANTHROPIC_API_KEY': 'test-key', 'OPENAI_API_KEY': 'test-key',
        'ASSISTANT_DAILY_USD': '3', 'ASSISTANT_MONTHLY_USD': '25',
-       'ASSISTANT_MODEL': 'claude-sonnet-5-5', 'REALTIME_MODEL': 'gpt-realtime'}
+       'ASSISTANT_VOICE_RESERVE_USD': '0.50', 'ASSISTANT_MODEL': 'claude-sonnet-5-5',
+       'ASSISTANT_DEEP_MODEL': 'claude-opus-5-5', 'REALTIME_MODEL': 'gpt-realtime'}
 USAGE = {'input_tokens': 500, 'output_tokens': 20}
 
 
@@ -178,6 +179,7 @@ class AssistantTests(Base):
     @patch('assistant.realtime.post', return_value=b'v=0\r\ntest answer')
     @patch('assistant.realtime.post_json', return_value={'value': 'ephemeral-test-secret'})
     def test_voice_scope_budget_and_idempotent_usage(self, mint, connect):
+        self.order('Synthetic-voice-order', self.dxb, '100.00', '0.00')
         body = {'sdp': 'v=0\r\nsynthetic SDP offer\r\n'}
         url = ROOT + f'voice/?branch={self.dxb.pk}'
         with patch.dict('os.environ', {'ASSISTANT_MONTHLY_USD': '0.50'}):
@@ -214,7 +216,7 @@ class AssistantTests(Base):
         for _ in range(2):
             self.result(self.client.post(ROOT + 'voice/usage/', usage))
         row = Usage.objects.get(pk=lease)
-        self.assertEqual((row.input_tokens, row.output_tokens, row.usd), (500, 20, Decimal('0.50')))
+        self.assertEqual((row.input_tokens, row.output_tokens, row.usd), (500, 20, Decimal('0.01728')))
         outsider = self.make_user(roles=[(self.owner_role, None)])
         self.client.force_authenticate(outsider)
         self.result(self.client.post(ROOT + 'voice/usage/', usage), 404)
@@ -222,6 +224,124 @@ class AssistantTests(Base):
         self.as_owner()
         with patch('django.utils.timezone.now', return_value=NOW + timedelta(minutes=3)):
             self.result(self.client.post(ROOT + 'voice/usage/', usage), 404)
+
+    @patch('assistant.chat.post_json')
+    def test_coverage_lists_only_branches_with_local_orders(self, provider):
+        self.order('Synthetic-coverage-order', self.dxb, '100.00', '0.00')
+        provider.return_value = {'usage': USAGE, 'content': [{'type': 'text', 'text': 'Sales.'}]}
+        result = self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}))
+        self.assertEqual(result['coverage'], [self.dxb.name])
+        self.assertEqual(result['coverage_note'], 'Data from this software only.')
+        self.assertNotIn(self.shj.name, provider.call_args.args[2]['system'])
+        scoped = self.result(self.tool('orders_backlog', query=f'?branch={self.shj.pk}'))
+        self.assertEqual(scoped['coverage'], [])
+
+    @patch('assistant.chat.post_json')
+    def test_claude_55_effort_and_published_rates(self, provider):
+        provider.return_value = {'usage': USAGE, 'content': [{'type': 'text', 'text': 'Sales.'}]}
+        for deep, model, effort, usd in (
+            (False, 'claude-sonnet-5-5', 'low', '0.0012'),
+            (True, 'claude-opus-5-5', 'medium', '0.0024'),
+        ):
+            with self.subTest(model=model):
+                self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?', 'deep': deep}, format='json'))
+                payload = provider.call_args.args[2]
+                self.assertEqual(payload['model'], model)
+                self.assertEqual(payload['output_config'], {'effort': effort})
+                self.assertEqual(Usage.objects.get(model=model).usd, Decimal(usd))
+
+    @patch('assistant.realtime.post', return_value=b'v=0\r\ntest answer')
+    @patch('assistant.realtime.post_json', return_value={'value': 'ephemeral-test-secret'})
+    def test_voice_overage_is_recorded_and_blocks_tools_and_new_sessions(self, mint, connect):
+        sdp = {'sdp': 'v=0\r\nsynthetic SDP offer\r\n'}
+        with patch.dict('os.environ', {'REALTIME_MODEL': 'gpt-realtime-2.1', 'ASSISTANT_VOICE_RESERVE_USD': '0.005'}):
+            session = self.result(self.client.post(ROOT + 'voice/', sdp))
+            lease = VoiceLease.objects.get(pk=session['lease'])
+            self.assertEqual(lease.reserved_usd, Decimal('0.005'))
+            report = {
+                'lease': str(lease.pk), 'response_id': 'resp_mixed', **USAGE,
+                'input_audio_tokens': 100, 'output_audio_tokens': 10,
+                'cached_text_tokens': 100, 'cached_audio_tokens': 50,
+            }
+            self.result(self.client.post(ROOT + 'voice/usage/', {**report, 'cached_audio_tokens': 101}), 400)
+            self.result(self.client.post(ROOT + 'voice/usage/', report))
+            lease.usage.refresh_from_db()
+            self.assertEqual(lease.usage.usd, Decimal('0.00374'))
+
+            with patch.dict('os.environ', {'ASSISTANT_DAILY_USD': '0.009'}):
+                self.result(self.client.post(ROOT + 'voice/', sdp), 429)
+            self.result(self.client.post(ROOT + 'tool/', {
+                'lease': str(lease.pk), 'name': 'orders_backlog', 'arguments': {},
+            }, format='json'))
+
+            # The live lease keeps its original threshold and uses its original model's rates.
+            with patch.dict('os.environ', {'REALTIME_MODEL': 'gpt-realtime', 'ASSISTANT_VOICE_RESERVE_USD': '0.50'}):
+                overage = {**report, 'response_id': 'resp_over', 'input_audio_tokens': 400, 'cached_text_tokens': 0}
+                for _ in range(2):
+                    response = self.client.post(ROOT + 'voice/usage/', overage)
+                    self.result(response, 429)
+                    self.assertEqual(response.data['message'], VOICE_BUDGET_MESSAGE)
+                response = self.client.post(ROOT + 'tool/', {
+                    'lease': str(lease.pk), 'name': 'orders_backlog', 'arguments': {},
+                }, format='json')
+                self.result(response, 429)
+                self.assertEqual(response.data['message'], VOICE_BUDGET_MESSAGE)
+
+            lease.refresh_from_db()
+            self.assertEqual(lease.tool_calls, 1)
+            self.assertEqual((lease.usage.input_tokens, lease.usage.output_tokens, lease.usage.usd),
+                             (1000, 40, Decimal('0.01624')))
+            for cap in ('ASSISTANT_DAILY_USD', 'ASSISTANT_MONTHLY_USD'):
+                with self.subTest(cap=cap), patch.dict('os.environ', {cap: '0.020'}):
+                    self.result(self.client.post(ROOT + 'voice/', sdp), 429)
+            mint.assert_called_once()
+            connect.assert_called_once()
+
+    def test_expired_voice_reservation_releases_unused_budget(self):
+        usage = reserve(self.owner, 'gpt-realtime', Decimal('0.50'))
+        lease = VoiceLease.objects.create(usage=usage, expires_at=NOW + timedelta(minutes=2))
+        report = {'lease': str(lease.pk), 'response_id': 'resp_short', **USAGE}
+        self.result(self.client.post(ROOT + 'voice/usage/', report))
+        with patch.dict('os.environ', {'ASSISTANT_DAILY_USD': '0.60'}):
+            with self.assertRaises(AssistantUnavailable):
+                reserve(self.owner, 'test-model', Decimal('0.50'))
+            with patch('django.utils.timezone.now', return_value=NOW + timedelta(minutes=3)):
+                reserve(self.owner, 'test-model', Decimal('0.50'))
+
+    @patch('assistant.views.answer', return_value={})
+    @patch('assistant.views.run_tool', return_value={})
+    def test_chat_and_tool_throttle_by_owner_and_endpoint(self, run_tool, answer):
+        for _ in range(10):
+            self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}))
+        self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}), 429)
+        self.assertEqual(answer.call_count, 10)
+
+        for _ in range(60):
+            self.result(self.tool('orders_backlog'))
+        self.result(self.tool('orders_backlog'), 429)
+        self.assertEqual(run_tool.call_count, 60)
+
+        self.client.force_authenticate(self.make_user(roles=[(self.owner_role, None)]))
+        self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?'}))
+        self.result(self.tool('orders_backlog'))
+
+    @override_settings(MAILERS=SAMPLE_MAILERS)
+    @patch.dict('os.environ', {'SALMAN_EMAIL': 'reviewer@example.test'})
+    def test_share_limit_blocks_email_until_window_rolls(self):
+        ids = [self.result(self.client.post(ROOT + 'ideas/', {
+            'title': f'Signage {index}', 'problem': 'Hard to see', 'proposal': 'Replace sign',
+            'acceptance_criteria': 'Readable near the entrance',
+        }), 201)['id'] for index in range(11)]
+        for idea_id in ids[:10]:
+            self.result(self.client.post(ROOT + f'ideas/{idea_id}/share/'))
+        url = ROOT + f'ideas/{ids[-1]}/share/'
+        response = self.client.post(url)
+        self.result(response, 429)
+        self.assertEqual(response['Retry-After'], '86400')
+        self.assertEqual(len(mail.outbox), 10)
+        with patch('django.utils.timezone.now', return_value=NOW + timedelta(days=1)):
+            self.result(self.client.post(url))
+        self.assertEqual(len(mail.outbox), 11)
 
     @override_settings(MAILERS=SAMPLE_MAILERS)
     def test_fact_history_and_idea_share(self):

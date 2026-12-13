@@ -24,8 +24,12 @@ const stamp = shopDateFormat({ day: "numeric", month: "short", hour: "numeric", 
 const day = shopDateFormat({ day: "numeric", month: "short" })
 const hour = shopDateFormat({ hour: "numeric", minute: "2-digit" })
 
-function Source({ coverage, as_of }: Coverage) {
-  return <p className="assistant-source">{coverage.join(", ") || "No branches recorded"} · As of {stamp.format(new Date(as_of))}</p>
+function Source({ coverage, as_of, coverage_note }: Coverage) {
+  return (
+    <p className="assistant-source">
+      {coverage_note && `${coverage_note} · `}{coverage.join(", ") || "No branches recorded"} · As of {stamp.format(new Date(as_of))}
+    </p>
+  )
 }
 
 function SalesChart({ chart }: { chart: Chart }) {

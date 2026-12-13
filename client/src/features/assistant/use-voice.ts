@@ -1,7 +1,8 @@
+import { isAxiosError } from "axios"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { getApiErrorMessage } from "@/lib/api/errors"
-import { assistantApi, isChart, type Answer, type Chart, type Coverage, type FactProposal } from "./api"
+import { assistantApi, isChart, type Answer, type Chart, type Coverage, type FactProposal, type VoiceUsage } from "./api"
 
 type VoiceState = "idle" | "connecting" | "listening" | "thinking" | "speaking"
 type RealtimeEvent = {
@@ -10,7 +11,7 @@ type RealtimeEvent = {
     id: string
     status: string
     output?: { type: string; call_id: string; name: string; arguments: string }[]
-    usage?: { input_tokens: number; output_tokens: number }
+    usage?: VoiceUsage
   }
 }
 
@@ -74,9 +75,17 @@ export function useVoice(
     const lease = call.lease
     if (!response || !lease) return
     if (response.usage) {
-      const { input_tokens, output_tokens } = response.usage
-      void assistantApi.usage(lease, response.id, input_tokens, output_tokens).catch(() => undefined)
+      try {
+        await assistantApi.usage(lease, response.id, response.usage)
+      } catch (reason) {
+        if (active.current === call) {
+          stop()
+          setError(getApiErrorMessage(reason, "Voice couldn't verify usage. Tap Talk to try again."))
+        }
+        return
+      }
     }
+    if (active.current !== call) return
     call.responses += 1
     if (call.responses > MAX_RESPONSES) {
       stop()
@@ -107,7 +116,12 @@ export function useVoice(
         if (tool.name === "ask_claude_deep") onDetails(result as Answer)
         return result
       } catch (reason) {
-        return { error: getApiErrorMessage(reason, "That information is temporarily unavailable.") }
+        const message = getApiErrorMessage(reason, "That information is temporarily unavailable.")
+        if (active.current === call && isAxiosError(reason) && [404, 429].includes(reason.response?.status ?? 0)) {
+          stop()
+          setError(message)
+        }
+        return { error: message }
       }
     }))
     if (active.current !== call || channel.readyState !== "open") return

@@ -51,6 +51,7 @@ class VoiceLease(models.Model):
     branch = models.ForeignKey('branches.Branch', null=True, on_delete=models.CASCADE)
     expires_at = models.DateTimeField()
     tool_calls = models.PositiveSmallIntegerField(default=0)
+    reserved_usd = models.DecimalField(max_digits=14, decimal_places=8, db_default='0.50')
 
 
 class VoiceUsageEvent(models.Model):
@@ -67,3 +68,12 @@ class ToolAudit(models.Model):
     scope = models.CharField(max_length=36)  # Branch UUID, or "all" for the organization-wide Owner role.
     outcome = models.CharField(max_length=20)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class RequestWindow(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    scope = models.CharField(max_length=20)
+    timestamps = models.JSONField(default=list)
+
+    class Meta:
+        constraints = (models.UniqueConstraint(fields=('user', 'scope'), name='assistant_request_window_uq'),)

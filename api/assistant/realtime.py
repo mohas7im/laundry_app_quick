@@ -1,23 +1,30 @@
 import os
 from datetime import timedelta
-from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from common.results import ErrorCode
 
-from .budget import reserve
+from .budget import DOLLAR_SCALE, VOICE_BUDGET_MESSAGE, reserve
 from .chat import answer
-from .config import SYSTEM, VOICE_SECONDS, VOICE_TOOL_CALLS, AssistantUnavailable
-from .models import VoiceLease
+from .config import (
+    DEFAULT_REALTIME_MODEL,
+    REALTIME_RATES,
+    SYSTEM,
+    VOICE_SECONDS,
+    VOICE_TOOL_CALLS,
+    AssistantUnavailable,
+    limit,
+)
+from .models import Usage, VoiceLease
 from .onboarding import FACT_TOOLS, run_fact_tool
 from .providers import key_for, post, post_json
 from .tools import TOOLS, Scope, Tool, audit_tool, run_tool
 
 REALTIME_URL = 'https://api.openai.com/v1/realtime'
-VOICE_RESERVE = Decimal('0.50')
 
 
 def deep_analysis(question: str, user, scope: Scope) -> dict:
@@ -36,9 +43,12 @@ DEEP = Tool(deep_analysis, 'Ask Claude Opus for strategy or more detailed busine
 
 def start_voice(user, scope: Scope, sdp: str) -> dict:
     key = key_for('OPENAI_API_KEY')
-    model = os.getenv('REALTIME_MODEL', 'gpt-realtime')
-    if not model or len(model) > 80:
-        raise AssistantUnavailable('Voice has not been configured yet.')
+    model = os.getenv('REALTIME_MODEL', DEFAULT_REALTIME_MODEL)
+    if model not in REALTIME_RATES:
+        raise AssistantUnavailable('Voice has not been configured with a priced model.')
+    reservation = limit('ASSISTANT_VOICE_RESERVE_USD', '0.50').quantize(DOLLAR_SCALE)
+    if not reservation:
+        raise AssistantUnavailable('Voice is disabled. You can continue in chat.')
     coverage = scope.coverage(timezone.localtime())
     tools = [{'type': 'function', 'name': name, 'description': tool.description, 'parameters': tool.schema()}
              for name, tool in {**TOOLS, **FACT_TOOLS, 'ask_claude_deep': DEEP}.items()]
@@ -49,7 +59,7 @@ def start_voice(user, scope: Scope, sdp: str) -> dict:
         'Clarify strategy requests before asking Claude. Give Claude the clarified scope. Its reply appears on screen. '
         'Use at most five tools per answer. Ask Boss to confirm proposed facts on screen.'
     )
-    usage = reserve(user, model, VOICE_RESERVE)
+    usage = reserve(user, model, reservation)
     try:
         secret = post_json(f'{REALTIME_URL}/client_secrets', {'Authorization': f'Bearer {key}'}, {
             'expires_after': {'anchor': 'created_at', 'seconds': 15},
@@ -68,7 +78,7 @@ def start_voice(user, scope: Scope, sdp: str) -> dict:
                  sdp.encode('utf-8'), 10).decode('utf-8', errors='replace')
     if not reply.startswith('v=0'):
         raise AssistantUnavailable()
-    lease = VoiceLease.objects.create(usage=usage, branch_id=scope.branch_id,
+    lease = VoiceLease.objects.create(usage=usage, branch_id=scope.branch_id, reserved_usd=reservation,
                                       expires_at=timezone.now() + timedelta(seconds=VOICE_SECONDS))
     return {'lease': lease.pk, 'sdp': reply, 'duration_seconds': VOICE_SECONDS, **coverage}
 
@@ -80,10 +90,18 @@ def voice_lease(user, lease_id) -> VoiceLease:
     return lease
 
 
-def voice_tool(user, lease: VoiceLease, name: str, arguments: dict) -> dict:
+@transaction.atomic
+def _claim_voice_tool(lease: VoiceLease) -> None:
+    usage = Usage.objects.select_for_update().get(pk=lease.usage_id)
+    if usage.usd > lease.reserved_usd:
+        raise AssistantUnavailable(VOICE_BUDGET_MESSAGE, ErrorCode.TOO_MANY_REQUESTS)
     if not VoiceLease.objects.filter(pk=lease.pk, tool_calls__lt=VOICE_TOOL_CALLS,
                                      expires_at__gt=timezone.now()).update(tool_calls=F('tool_calls') + 1):
         raise AssistantUnavailable('This voice session has reached its tool limit.', ErrorCode.TOO_MANY_REQUESTS)
+
+
+def voice_tool(user, lease: VoiceLease, name: str, arguments: dict) -> dict:
+    _claim_voice_tool(lease)
     scope = Scope(lease.branch_id)
     if name in FACT_TOOLS:
         return run_fact_tool(name, arguments, user, scope)

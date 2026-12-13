@@ -24,11 +24,16 @@ Phase 1 brings the owner-only Assistant tab into the Boss app with screen-on Tal
 | `ASSISTANT_DEEP_MODEL` | Deep analysis model | `claude-opus-5-5` |
 | `OPENAI_API_KEY` | WebRTC voice | Feature unavailable |
 | `REALTIME_MODEL` | OpenAI Realtime model | `gpt-realtime` |
-| `ASSISTANT_DAILY_USD` | Shared daily admission budget, Dubai time | 3 |
-| `ASSISTANT_MONTHLY_USD` | Shared calendar-month admission budget, Dubai time | 25 |
+| `ASSISTANT_DAILY_USD` | Shared daily admission budget, Dubai time | 5 |
+| `ASSISTANT_MONTHLY_USD` | Shared calendar-month admission budget, Dubai time | 40 |
+| `ASSISTANT_VOICE_RESERVE_USD` | USD reserved for each Talk session | 0.50 |
 | `SALMAN_EMAIL` | Recipient of owner-confirmed idea shares | `salmaanfariz00@gmail.com` |
 
-Use the existing Django `MAILERS` SMTP setup for real email. The supported Claude model rates are listed in `api/assistant/chat.py`. A zero budget disables model admission. Keep provider keys on the backend.
+Use the existing Django `MAILERS` SMTP setup for real email. Either cap set to zero disables model admission. A zero voice reserve disables Talk. The defaults leave room for ten full voice reservations within a day before chat or other usage. Unused reserve on sessions with reported usage is available again after the two-minute lease expires. Sessions with no usage report retain the full reserve.
+
+Provider rates were verified on December 13, 2026. Claude Sonnet 5.5 costs USD 2 input and USD 10 output per million tokens. Opus 5.5 costs USD 4 input and USD 20 output. Both accept `output_config.effort` in Messages requests. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), [Anthropic effort](https://platform.claude.com/docs/en/build-with-claude/effort).
+
+Realtime rates are listed in `api/assistant/config.py`. The existing `gpt-realtime` default is scheduled to retire on January 20, 2027. The priced replacements `gpt-realtime-2.1` and `gpt-realtime-2.1-mini` are available through `REALTIME_MODEL`. [OpenAI pricing](https://developers.openai.com/api/docs/pricing), [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations).
 
 ## Local verification
 
@@ -40,11 +45,11 @@ Use the existing Django `MAILERS` SMTP setup for real email. The supported Claud
 
 ## Known limits
 
-- Voice is screen-on only. The UI ends a call after two minutes and limits model responses. The server limits each voice lease to 15 tool calls. The server exchanges a short-lived OpenAI secret for a single SDP answer. It reserves USD 0.50 per voice session and deduplicates reported token counts. OpenAI WebRTC media goes directly from the browser to OpenAI. Django can cap admission, while the browser controls the connection lifetime and reports response usage. The admission cap therefore is not a strict upper bound on the provider's invoice. Test provider calls and real iPhone audio routing need a pilot check.
+- Voice is screen-on only. The UI ends a call after two minutes and limits model responses. The server limits each voice lease to 15 tool calls. The server exchanges a short-lived OpenAI secret for a single SDP answer. Django meters audio and text separately, deduplicates reports, and counts voice spend toward both caps. When reported spend exceeds the session reserve, the app ends Talk and offers chat. OpenAI WebRTC media goes directly from the browser to OpenAI. The browser reports usage and closes the connection, so charges can accrue before a report reaches Django. Test provider calls and real iPhone audio routing need a pilot check.
 - The release branch has no driver activity records. The activity tool reports aggregate intake and order status changes. The turnaround figure uses completed orders with recorded ready times.
 - Facts and idea drafts are stored in Django. The providers can read confirmed interview facts and prepare proposals. Boss confirms through the app before Django saves a fact. Break-even, market research and proactive briefs are later phases.
 - Chat history is kept in the current tab, with up to six recent exchanges supplied for context. Claude admission reserves an upper estimate before each call, including tool framing, and settles against reported usage. Unconfirmed requests retain their reservation.
-- Sharing serializes repeated submissions. An ambiguous SMTP outcome can require an operator to check delivery before retrying.
+- Shares are limited to 10 attempts per owner per rolling 24 hours. Chat allows 10 requests per minute and tools allow 60 per minute. Sharing serializes repeated submissions. An ambiguous SMTP outcome can require an operator to check delivery before retrying.
 
 ## Provider references
 

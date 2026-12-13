@@ -8,16 +8,17 @@ from rest_framework.views import APIView
 
 from accounts.access import IsOwner
 from common.pagination import Pagination
-from common.results import BaseResult
+from common.results import BaseResult, ErrorCode
 from reports.owner_views import _branch_id
 
-from .budget import record_voice_usage
+from .budget import VOICE_BUDGET_MESSAGE, record_voice_usage
 from .chat import answer
 from .config import AssistantUnavailable
 from .models import BusinessFact, IdeaDraft
 from .onboarding import confirm_fact
 from .realtime import start_voice, voice_lease, voice_tool
 from .records import FactSerializer, IdeaSerializer, share_idea
+from .throttles import ChatThrottle, ShareThrottle, ToolThrottle
 from .tools import Scope, run_tool
 
 
@@ -56,6 +57,8 @@ QUICK_TOOLS = {
 
 
 class ChatView(OwnerAssistantView):
+    throttle_classes = (ChatThrottle,)
+
     def post(self, request):
         data = validated(ChatInput, request)
         scope = Scope(_branch_id(request))
@@ -84,6 +87,8 @@ class ToolInput(serializers.Serializer):
 
 
 class ToolView(OwnerAssistantView):
+    throttle_classes = (ToolThrottle,)
+
     def post(self, request):
         data = validated(ToolInput, request)
         name, arguments = data['name'], data['arguments']
@@ -99,6 +104,18 @@ class UsageInput(serializers.Serializer):
     response_id = serializers.RegexField(r'\A[A-Za-z0-9_-]+\Z', max_length=100)
     input_tokens = serializers.IntegerField(min_value=0, max_value=128_000)
     output_tokens = serializers.IntegerField(min_value=0, max_value=4096)
+    input_audio_tokens = serializers.IntegerField(min_value=0, required=False)
+    output_audio_tokens = serializers.IntegerField(min_value=0, required=False)
+    cached_text_tokens = serializers.IntegerField(min_value=0, default=0)
+    cached_audio_tokens = serializers.IntegerField(min_value=0, default=0)
+
+    def validate(self, attrs: dict) -> dict:
+        audio_in = attrs.get('input_audio_tokens', attrs['input_tokens'])
+        audio_out = attrs.get('output_audio_tokens', attrs['output_tokens'])
+        if (audio_in + attrs['cached_text_tokens'] > attrs['input_tokens']
+                or attrs['cached_audio_tokens'] > audio_in or audio_out > attrs['output_tokens']):
+            raise serializers.ValidationError('Voice token details must fit within the reported token totals.')
+        return attrs
 
 
 class VoiceUsageView(OwnerAssistantView):
@@ -106,7 +123,8 @@ class VoiceUsageView(OwnerAssistantView):
     def post(self, request):
         data = validated(UsageInput, request)
         lease = voice_lease(request.user, data.pop('lease'))
-        record_voice_usage(lease, data['response_id'], data['input_tokens'], data['output_tokens'])
+        if record_voice_usage(lease, **data):
+            raise AssistantUnavailable(VOICE_BUDGET_MESSAGE, ErrorCode.TOO_MANY_REQUESTS)
         return BaseResult.ok().to_response()
 
 
@@ -163,6 +181,8 @@ class IdeasView(RecordsView):
 
 
 class ShareView(OwnerAssistantView):
+    throttle_classes = (ShareThrottle,)
+
     def post(self, request, pk: int):
         recipient = os.getenv('SALMAN_EMAIL', 'salmaanfariz00@gmail.com')
         return BaseResult.ok(IdeaSerializer(share_idea(pk, recipient)).data).to_response()

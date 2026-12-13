@@ -12,6 +12,7 @@ from .tools import TOOLS, Scope, run_tool
 
 DEFAULT_MODEL = 'claude-sonnet-5-5'
 DEFAULT_DEEP_MODEL = 'claude-opus-5-5'
+# Base USD per million tokens. Verified 2026-12-13 at https://platform.claude.com/docs/en/about-claude/pricing
 RATES = {
     DEFAULT_MODEL: (2, 10), DEFAULT_DEEP_MODEL: (4, 20),
     'claude-sonnet-4-6': (3, 15), 'claude-opus-4-6': (5, 25),
@@ -70,6 +71,7 @@ def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = Fa
             charts.append(data)
     for _ in range(MAX_TOOL_CALLS + 1):
         choice = {'type': 'none'} if remaining == 0 else {'type': 'auto'}
+        # Verified 2026-12-13 at https://platform.claude.com/docs/en/build-with-claude/effort
         payload = {'model': model, 'max_tokens': MAX_OUTPUT, 'system': system, 'messages': messages.copy(),
                    'tools': tools, 'tool_choice': choice, 'output_config': {'effort': 'medium' if deep else 'low'}}
         response = claude_call(user, key, payload, deadline)

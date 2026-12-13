@@ -26,3 +26,17 @@ SYSTEM = Path(__file__).with_name('prompt.md').read_text(encoding='utf-8')
 MAX_TOOL_CALLS = 5
 VOICE_SECONDS = 120
 VOICE_TOOL_CALLS = 15
+
+
+# USD per million tokens, verified 2026-12-13.
+# https://developers.openai.com/api/docs/models/gpt-realtime
+# https://developers.openai.com/api/docs/pricing
+# Each entry is (text input, text output, audio input, audio output, cached text input, cached audio input).
+DEFAULT_REALTIME_MODEL = 'gpt-realtime'
+_REALTIME_RATES = (4, 16, 32, 64, Decimal('0.40'), Decimal('0.40'))
+REALTIME_RATES = {
+    DEFAULT_REALTIME_MODEL: _REALTIME_RATES,
+    'gpt-realtime-2025-08-28': _REALTIME_RATES,
+    'gpt-realtime-2.1': (4, 24, 32, 64, Decimal('0.40'), Decimal('0.40')),
+    'gpt-realtime-2.1-mini': (Decimal('0.60'), Decimal('2.40'), 10, 20, Decimal('0.06'), Decimal('0.30')),
+}
