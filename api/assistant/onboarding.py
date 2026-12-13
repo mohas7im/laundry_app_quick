@@ -88,8 +88,10 @@ FACT_TOOLS = {
 
 def run_fact_tool(name: str, args: dict, user, scope: Scope) -> dict:
     outcome = 'invalid'
+    summary = {}
     try:
         FACT_TOOLS[name].validate(args)
+        summary = FACT_TOOLS[name].summary(args)
         outcome = 'failed'
         result = business_facts(scope) if name == 'business_facts' else propose_fact(user, scope, **args)
         outcome = 'ok'
@@ -98,4 +100,4 @@ def run_fact_tool(name: str, args: dict, user, scope: Scope) -> dict:
         outcome = 'invalid'
         raise
     finally:
-        audit_tool(name, user, scope, outcome)
+        audit_tool(name, user, scope, outcome, summary)

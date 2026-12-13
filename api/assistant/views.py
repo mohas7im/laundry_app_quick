@@ -25,6 +25,11 @@ from .tools import Scope, run_tool
 class OwnerAssistantView(APIView):
     permission_classes = (IsOwner,)
 
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response['Cache-Control'] = 'no-store'
+        return response
+
     def handle_exception(self, exc: Exception):
         if isinstance(exc, AssistantUnavailable):
             return BaseResult.failure(exc.code, str(exc)).to_response()

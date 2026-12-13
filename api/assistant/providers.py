@@ -36,7 +36,7 @@ def post(url: str, headers: dict, body: bytes, timeout: float) -> bytes:
 
 def post_json(url: str, headers: dict, body: dict, timeout: float) -> dict:
     content = post(url, {**headers, 'Content-Type': 'application/json'},
-                   json.dumps(body).encode('utf-8'), timeout)
+                   json.dumps(body, ensure_ascii=False).encode('utf-8'), timeout)
     try:
         result = json.loads(content)
         if isinstance(result, dict):

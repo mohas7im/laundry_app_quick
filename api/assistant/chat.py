@@ -2,7 +2,7 @@ import json
 import os
 from time import monotonic
 
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 
 from .budget import cost, reserve, settle
 from .config import MAX_TOOL_CALLS, SYSTEM, AssistantUnavailable
@@ -25,7 +25,7 @@ ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages'
 def claude_call(user, key: str, payload: dict, deadline: float) -> dict:
     model = payload['model']
     timeout = min(12.0, deadline - monotonic())
-    size = len(json.dumps(payload).encode('utf-8'))
+    size = len(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
     if timeout <= 0 or size > MAX_BODY:
         raise AssistantUnavailable('Please try a shorter question or ask for a smaller report.')
     # Prepay a conservative input estimate, including Claude's tool use framing overhead.
@@ -56,7 +56,7 @@ def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = Fa
     tools = [{'name': name, 'description': tool.description, 'input_schema': tool.schema()}
              for name, tool in {**TOOLS, **facts}.items()]
     mode = ('Write a concise answer for the screen that can also be summarized aloud. Use no emojis. '
-            'Leave fact proposals to Talk.' if voice else 'You are in chat. Use the chat style above.')
+            'Include phone numbers only if Boss explicitly asked to hear them. Leave fact proposals to Talk.' if voice else 'You are in chat. Use the chat style above.')
     system = SYSTEM + '\n' + mode + '\nCurrent allowed branch coverage and request time: ' + json.dumps(coverage)
     charts = []
     proposals = {}
@@ -101,9 +101,11 @@ def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = Fa
                             data.pop('confirmation')
                     else:
                         data = run_tool(name, call.get('input'), user, scope)
-                    content['content'] = json.dumps(data)
+                    content['content'] = json.dumps(data, ensure_ascii=False)
                     if name == 'sales_trend':
                         charts.append(data)
+                except NotFound:
+                    content.update(is_error=True, content='No matching record in the allowed scope.')
                 except ValidationError:
                     content.update(is_error=True, content='Invalid tool or arguments. Check the schema.')
             else:

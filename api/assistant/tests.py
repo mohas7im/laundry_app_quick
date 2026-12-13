@@ -70,7 +70,7 @@ class AssistantTests(Base):
         args = {'sales_summary': {'period': 'month'}, 'sales_trend': {'period': 'month', 'granularity': 'day'},
                 'money_due': {'aging': True}, 'staff_activity': {'period': 'week'}}
         data = {}
-        for name in TOOLS:
+        for name in (*args, 'customers_summary', 'orders_backlog', 'software_facts'):
             response = self.result(self.tool(name, args.get(name), query))
             self.assertEqual(response['coverage'], [self.dxb.name])
             self.assertEqual(response['as_of'], boss['as_of'])
@@ -105,6 +105,10 @@ class AssistantTests(Base):
         self.client.force_authenticate(staff)
         for path in ('chat/', 'voice/', 'voice/usage/', 'tool/', 'facts/', 'facts/confirm/', 'ideas/', 'ideas/1/share/'):
             self.result(self.client.post(ROOT + path, {}, format='json'), 403)
+        for name in (*TOOLS, 'business_facts', 'propose_business_fact', 'ask_claude_deep'):
+            with self.subTest(tool=name):
+                self.result(self.tool(name), 403)
+        self.assertFalse(ToolAudit.objects.exists())
         self.result(self.client.get(ROOT + 'facts/'), 403)
         self.result(self.client.patch(ROOT + 'facts/1/', {}, format='json'), 403)
 

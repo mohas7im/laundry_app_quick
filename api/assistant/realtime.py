@@ -34,7 +34,7 @@ def deep_analysis(question: str, user, scope: Scope) -> dict:
         outcome = 'ok'
         return result
     finally:
-        audit_tool('ask_claude_deep', user, scope, outcome)
+        audit_tool('ask_claude_deep', user, scope, outcome, {'question': 'provided'})
 
 
 DEEP = Tool(deep_analysis, 'Ask Claude Opus for strategy or more detailed business analysis.',

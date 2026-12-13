@@ -66,6 +66,7 @@ class ToolAudit(models.Model):
     name = models.CharField(max_length=40)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     scope = models.CharField(max_length=36)  # Branch UUID, or "all" for the organization-wide Owner role.
+    arguments_summary = models.JSONField(default=dict, db_default={})
     outcome = models.CharField(max_length=20)
     created_at = models.DateTimeField(auto_now_add=True)
 
