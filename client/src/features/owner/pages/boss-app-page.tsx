@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
+import { AssistantPage } from "@/features/assistant/assistant-page"
 import { useAuth } from "@/lib/auth/use-auth"
 import { shopDateFormat } from "@/lib/format"
 import { Customers, Money } from "../components/dashboard-customers"
@@ -19,6 +20,7 @@ const tabs = {
   sales: { label: "Sales", path: "M3 17l6-6 4 4 8-8M15 7h6v6" },
   customers: { label: "Customers", path: "M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M17 4a4 4 0 0 1 0 8M22 21v-1a6 6 0 0 0-4-5.6" },
   money: { label: "Money", path: "M16 12.5h2M6 6V5a2 2 0 0 1 2-2h8" },
+  assistant: { label: "Assistant", path: "M8 10h8M8 14h4M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" },
 }
 type Tab = keyof typeof tabs
 const dateFormat = shopDateFormat({ weekday: "long", day: "numeric", month: "long" })
@@ -56,7 +58,7 @@ export function BossAppPage() {
   const { hash } = useLocation()
   const key = hash.slice(1)
   const tab: Tab = Object.hasOwn(tabs, key) ? key as Tab : "home"
-  const { data, isLoading, isError, refetch } = useGetOwnerDashboardQuery(undefined, { refetchOnMountOrArgChange: true })
+  const { data, isLoading, isError, refetch } = useGetOwnerDashboardQuery(undefined, { refetchOnMountOrArgChange: true, skip: tab === "assistant" })
   const [homePeriod, setHomePeriod] = useState<Period>("month")
   const [salesPeriod, setSalesPeriod] = useState<Period>("month")
   useEffect(() => {
@@ -71,6 +73,7 @@ export function BossAppPage() {
     home: [greeting + " 👋", dateFormat.format(now) + " · All branches"],
     sales: ["Sales", "How the shop is doing"],
     customers: ["Customers", "New faces, regulars, and who to bring back"],
+    assistant: ["Assistant"],
     money: ["Money owed", "Payments customers still have to make"],
   }
 
@@ -82,9 +85,10 @@ export function BossAppPage() {
     </div></header>
     <main className="wrap">
       <section className="view on" key={tab} aria-labelledby="owner-title">
-        <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1><p>{headings[tab][1]}</p></div>
-        {isLoading && <p role="status" className="flex gap-2"><Spinner />Loading dashboard…</p>}
-        {isError && <div className="card" role="alert">Couldn’t refresh the dashboard.{" "}
+        <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1>{headings[tab][1] && <p>{headings[tab][1]}</p>}</div>
+        {tab === "assistant" && <AssistantPage />}
+        {tab !== "assistant" && isLoading && <p role="status" className="flex gap-2"><Spinner />Loading dashboard…</p>}
+        {tab !== "assistant" && isError && <div className="card" role="alert">Couldn’t refresh the dashboard.{" "}
           <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
         </div>}
         {data && tab === "home" && <>

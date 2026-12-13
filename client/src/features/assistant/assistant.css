@@ -1,0 +1,22 @@
+.owner-dashboard .assistant{display:grid;gap:14px;max-width:780px;margin-inline:auto}
+.owner-dashboard .assistant-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.owner-dashboard .assistant button{min-height:40px}
+.owner-dashboard .assistant-nav{margin-bottom:2px}
+.owner-dashboard .assistant-voice{display:grid;justify-items:center;gap:13px;text-align:center;padding:28px 16px;
+  background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(228,236,255,.72));backdrop-filter:blur(18px)}
+.owner-dashboard .assistant-talk{min-width:142px;min-height:64px!important;border-radius:32px;font-size:20px;
+  box-shadow:0 12px 24px -12px rgba(35,38,94,.6);transition:transform .2s,box-shadow .2s}
+.owner-dashboard .assistant-talk:hover{transform:translateY(-2px)}
+.owner-dashboard .assistant-source{color:#4c526b;font-size:12px;line-height:1.5}
+.owner-dashboard .assistant-form,.owner-dashboard .assistant-chat,.owner-dashboard .assistant-records,
+.owner-dashboard .assistant-record,.owner-dashboard .assistant-turns{display:grid;gap:12px}
+.owner-dashboard .assistant-form label{display:grid;gap:5px;font-weight:600;font-size:13px}
+.owner-dashboard .assistant-form>button,.owner-dashboard .assistant-record>button,.owner-dashboard .assistant-turn>button{justify-self:start}
+.owner-dashboard .assistant-record,.owner-dashboard .assistant-turn{border-top:1px solid #e3e7f0;padding-top:12px;overflow-wrap:anywhere}
+.owner-dashboard .assistant-record h3,.owner-dashboard .assistant-turn h3,.owner-dashboard .assistant-chart figcaption,
+.owner-dashboard .assistant-records h2,.owner-dashboard .assistant-records h3{font-weight:650}
+.owner-dashboard .assistant-record dt{font-weight:600}
+.owner-dashboard .assistant-record dd,.owner-dashboard .assistant-reply{white-space:pre-wrap}
+.owner-dashboard .assistant-turn .assistant-source{margin:8px 0}
+.owner-dashboard .assistant-chart{display:grid;gap:8px;min-width:0;margin:12px 0}
+@media(prefers-reduced-motion:reduce){.owner-dashboard .assistant-talk{transition:none}}
