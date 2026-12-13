@@ -164,5 +164,5 @@ class IdeasView(RecordsView):
 
 class ShareView(OwnerAssistantView):
     def post(self, request, pk: int):
-        recipient = os.getenv('SALMAN_EMAIL', '')
+        recipient = os.getenv('SALMAN_EMAIL', 'salmaanfariz00@gmail.com')
         return BaseResult.ok(IdeaSerializer(share_idea(pk, recipient)).data).to_response()
