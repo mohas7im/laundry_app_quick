@@ -1,0 +1,69 @@
+import uuid
+from typing import ClassVar
+
+from django.conf import settings
+from django.db import models
+
+
+class BusinessFact(models.Model):
+    key = models.CharField(max_length=100, unique=True)
+    value = models.CharField(max_length=500)
+    source = models.CharField(max_length=200)
+    effective_date = models.DateField()
+    history = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering: ClassVar[list[str]] = ['key']
+
+
+class IdeaDraft(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = 'draft', 'Draft'
+        SHARED = 'shared', 'Shared'
+
+    title = models.CharField(max_length=160)
+    problem = models.CharField(max_length=2000)
+    proposal = models.CharField(max_length=3000)
+    acceptance_criteria = models.CharField(max_length=2000)
+    status = models.CharField(max_length=10, choices=Status, default=Status.DRAFT)
+    shared_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering: ClassVar[list[str]] = ['-pk']
+
+
+class SpendLock(models.Model):
+    """Singleton row used to serialize admission to the shared Assistant budget."""
+
+
+class Usage(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    model = models.CharField(max_length=80)
+    usd = models.DecimalField(max_digits=14, decimal_places=8)
+    input_tokens = models.PositiveBigIntegerField(default=0)
+    output_tokens = models.PositiveBigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+
+class VoiceLease(models.Model):
+    usage = models.OneToOneField(Usage, primary_key=True, on_delete=models.CASCADE)
+    branch = models.ForeignKey('branches.Branch', null=True, on_delete=models.CASCADE)
+    expires_at = models.DateTimeField()
+    tool_calls = models.PositiveSmallIntegerField(default=0)
+
+
+class VoiceUsageEvent(models.Model):
+    lease = models.ForeignKey(VoiceLease, on_delete=models.CASCADE)
+    response_id = models.CharField(max_length=100)
+
+    class Meta:
+        constraints = (models.UniqueConstraint(fields=('lease', 'response_id'), name='assistant_voice_response_uq'),)
+
+
+class ToolAudit(models.Model):
+    name = models.CharField(max_length=40)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    scope = models.CharField(max_length=36)  # Branch UUID, or "all" for the organization-wide Owner role.
+    outcome = models.CharField(max_length=20)
+    created_at = models.DateTimeField(auto_now_add=True)

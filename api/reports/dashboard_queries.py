@@ -15,7 +15,7 @@ from .queries import ZERO, money
 BALANCE = F('total') - F('paid_amount')
 
 
-def _sales(orders: QuerySet, now: datetime) -> dict:
+def sales_periods(orders: QuerySet, now: datetime) -> dict:
     periods = compared_periods(now)
     bounds = {key: current for key, (current, _) in periods.items()}
     bounds.update(last_weekday=periods['today'][1], last_week=periods['week'][1],
@@ -70,11 +70,18 @@ def _counted(branch_id, now: datetime) -> Q:
     return counted
 
 
+def returning_customers(orders: QuerySet, start: datetime) -> int:
+    served = orders.filter(created_at__gte=start).values('customer_id')
+    return orders.filter(created_at__lt=start, customer_id__in=served).values('customer_id').distinct().count()
+
+
+def customer_counts(branch_id, now: datetime) -> dict:
+    return {group: _customers(branch_id, now, group).count() for group in ('lapsed', 'new')}
+
+
 def _people(branch_id, orders: QuerySet, now: datetime, start: datetime) -> dict:
     new, lapsed = (_customers(branch_id, now, group) for group in ('new', 'lapsed'))
     month = orders.filter(created_at__gte=start)
-    served = month.values('customer_id')
-    returning = orders.filter(created_at__lt=start, customer_id__in=served).values('customer_id').distinct().count()
     previous = Customer.objects.filter(created_at__gte=(start - timedelta(days=1)).replace(day=1),
                                        created_at__lt=start)
     if branch_id is not None:
@@ -82,7 +89,7 @@ def _people(branch_id, orders: QuerySet, now: datetime, start: datetime) -> dict
     top = (month.values('customer_id', name=F('customer__name'), customer_type=F('customer__customer_type'))
            .annotate(amount=Sum('total'), orders=Count('id')).order_by('-amount', 'name', 'customer_id'))
     return {
-        'returning': returning, 'new_last_month': previous.count(),
+        'returning': returning_customers(orders, start), 'new_last_month': previous.count(),
         'lapsed_spend': money(lapsed.aggregate(amount=Sum('spend'))['amount']),
         'new': [customer_row(row, 'new') for row in _customer_rows(new, 'new')[:5]],
         'lapsed': [customer_row(row, 'lapsed') for row in _customer_rows(lapsed, 'lapsed')[:5]],
@@ -97,7 +104,7 @@ def _debtors(orders: QuerySet) -> QuerySet:
             .order_by('-amount', 'name', 'customer_id'))
 
 
-def _receivables(orders: QuerySet, now: datetime) -> dict:
+def receivable_totals(orders: QuerySet, now: datetime) -> dict:
     owing = _owing(orders)
     week, month = now - timedelta(days=8), now - timedelta(days=31)
     amounts = owing.aggregate(amount=Sum(BALANCE), customers=Count('customer_id', distinct=True),
@@ -107,13 +114,11 @@ def _receivables(orders: QuerySet, now: datetime) -> dict:
     return {
         'amount': money(amounts['amount']), 'customers': amounts['customers'], 'bills': amounts['bills'],
         'aging': [money(amounts[key]) for key in ('recent', 'middle', 'old')],
-        'top': [customer_row(row, 'debtors', now) for row in _debtors(orders)[:8]],
+
     }
 
 
-def dashboard(branch_id, now: datetime) -> dict:
-    orders = _orders(branch_id).filter(created_at__lt=now)
-    start = compared_periods(now)['month'][0][0]
+def shop_totals(orders: QuerySet, now: datetime) -> dict:
     ready = Q(status=Order.Status.READY)
     stale = ready & Q(ready_at__lt=now - timedelta(days=7))
     shop = orders.filter(status__in=[Order.Status.READY, Order.Status.RECEIVED]).aggregate(
@@ -121,6 +126,12 @@ def dashboard(branch_id, now: datetime) -> dict:
         ready=Count('pk', filter=ready), stale=Count('pk', filter=stale),
         stale_paid=Sum('paid_amount', filter=stale),
     )
+    return {**shop, 'stale_paid': money(shop['stale_paid'])}
+
+
+def dashboard(branch_id, now: datetime) -> dict:
+    orders = _orders(branch_id).filter(created_at__lt=now)
+    start = compared_periods(now)['month'][0][0]
     owed = {
         row['customer__customer_type']: {'amount': money(row['amount']), 'bills': row['bills']}
         for row in _owing(orders).values('customer__customer_type').annotate(
@@ -131,12 +142,13 @@ def dashboard(branch_id, now: datetime) -> dict:
         'as_of': now.isoformat(),
         'charts': dashboard_charts(branch_id, orders, now, start),
         'people': _people(branch_id, orders, now, start),
-        'receivables': _receivables(orders, now),
-        'shop': {**shop, 'stale_paid': money(shop['stale_paid'])},
-        'periods': _sales(orders, now),
+        'receivables': {**receivable_totals(orders, now),
+                        'top': [customer_row(row, 'debtors', now) for row in _debtors(orders)[:8]]},
+        'shop': shop_totals(orders, now),
+        'periods': sales_periods(orders, now),
         'collections': {kind: owed.get(kind, {'amount': money(None), 'bills': 0})
                         for kind in Customer.Type.values},
-        'customers': {group: _customers(branch_id, now, group).count() for group in ('lapsed', 'new')},
+        'customers': customer_counts(branch_id, now),
     }
 
 

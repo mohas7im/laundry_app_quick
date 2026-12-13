@@ -52,7 +52,7 @@ def _payments(month_orders, now: datetime) -> list:
     return [*result, {'method': 'pending', 'amount': money(pending['amount'])}]
 
 
-def dashboard_charts(branch_id, orders, now: datetime, start: datetime) -> dict:
+def sales_series(branch_id, orders, now: datetime) -> dict:
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     hours = (orders.filter(created_at__gte=midnight).annotate(hour=TruncHour('created_at'))
              .values('hour').annotate(sales=Sum('total')).order_by('hour'))
@@ -61,12 +61,18 @@ def dashboard_charts(branch_id, orders, now: datetime, start: datetime) -> dict:
     today = [{'date': (midnight + timedelta(hours=hour)).isoformat(), 'sales': money(by_hour.get(hour))}
              for hour in range(first_hour, now.hour + 1)]
     daily = daily_sales(branch_id, now.date() - timedelta(days=29), now.date(), before=now)
+    return {'today': today, 'week': daily[-7:], 'month': daily}
+
+
+def dashboard_charts(branch_id, orders, now: datetime, start: datetime) -> dict:
+    series = sales_series(branch_id, orders, now)
+    daily = series['month']
     monthly, projected = _monthly(orders, start, now)
     # Average completed days, so a partial day does not pull down its weekday.
     completed = daily[:-1]
     weekdays = [completed[(weekday - (now.weekday() - 29)) % 7::7] for weekday in (6, 0, 1, 2, 3, 4, 5)]
     return {
-        'today': today, 'week': daily[-7:], 'month': daily,
+        **series,
         'monthly': monthly, 'projected': projected,
         'weekday_averages': [money(round_money(sum(Decimal(day['sales']) for day in days) / len(days)))
                              for days in weekdays],
