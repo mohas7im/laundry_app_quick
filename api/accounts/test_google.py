@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
+from django.core import mail
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient
 
@@ -134,6 +135,49 @@ class GoogleSignInTests(Base):
                                          audit.OWNER_GOOGLE_ENROLLED, audit.OWNER_SIGNED_IN])
         self.assertEqual(OwnerGoogleEmail.objects.get(email=BOSS).google_sub, 'google-id-1')
         self.assertEqual(AuditLog.objects.get(action=audit.OWNER_SIGNED_IN).actor, user)
+
+    @override_settings(OWNER_GOOGLE_EMAILS=['boss@gmail.com'])
+    def test_verified_gmail_signs_in_as_the_same_password_owner(self):
+        self.owner.username = 'comfort'
+        self.owner.email = None
+        self.owner.token_version = 2
+        self.owner.save(update_fields=['username', 'email', 'token_version'])
+        password_client = APIClient()
+        login = password_client.post('/api/auth/login/', {'username': 'comfort', 'password': PASSWORD})
+        self.assertEqual(login.status_code, 200)
+        self.assertFalse(body(login)['profile_complete'])
+
+        email = 'boss@gmail.com'
+        sent = password_client.post('/api/auth/owner-email/send-code/', {'email': email})
+        self.assertEqual(sent.status_code, 200)
+        self.assertEqual(mail.outbox[-1].to, [email])
+        code = next(word for word in mail.outbox[-1].body.split() if len(word) == 6 and word.isdigit())
+        verified = password_client.post('/api/auth/owner-email/verify/', {'code': code})
+        self.assertEqual(verified.status_code, 200)
+        self.assertTrue(body(verified)['profile_complete'])
+
+        entry = OwnerGoogleEmail.objects.get(email=email)
+        self.assertEqual(entry.user, self.owner)
+        self.assertEqual(entry.google_sub, '')
+        self.assertEqual(OwnerEmailLink.objects.get(email=email).user, self.owner)
+
+        google_client = APIClient()
+        self.assert_refused(self.sign_in(claims_for(email=email, hd=None, verified=False), google_client),
+                            'unverified', email=email)
+        res = self.sign_in(claims_for(email=email, hd=None), google_client)
+        self.assertEqual(res['Location'], '/')
+        me = google_client.get('/api/auth/me/')
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(body(me)['id'], str(self.owner.pk))
+        entry.refresh_from_db()
+        self.assertEqual(entry.google_sub, 'google-id-1')
+        self.assertFalse(AuditLog.objects.filter(action=audit.OWNER_ACCOUNT_CREATED).exists())
+
+        self.owner.refresh_from_db()
+        self.assertFalse(self.owner.google_only)
+        self.assertEqual(self.owner.token_version, 2)
+        self.assertEqual(APIClient().post('/api/auth/login/', {'username': 'comfort', 'password': PASSWORD}).status_code,
+                         200)
 
     def test_second_sign_in_uses_the_same_account(self):
         self.sign_in()

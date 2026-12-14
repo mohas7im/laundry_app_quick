@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "react-router"
 import { PlusIcon } from "lucide-react"
 import { toast } from "sonner"
 
@@ -56,6 +57,19 @@ export function CustomersPage() {
 
   const [editing, setEditing] = useState<Customer | null>(null)
   const [formOpen, setFormOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const canCreate = can("customers.create")
+  const createFromLink = canCreate && params.get("new") === "1"
+
+  function closeForm(open: boolean) {
+    setFormOpen(open)
+    if (!open && createFromLink) {
+      const next = new URLSearchParams(params)
+      next.delete("new")
+      setParams(next, { replace: true })
+    }
+  }
+
   const [deleting, setDeleting] = useState<Customer | null>(null)
 
   const columns = useMemo<DataTableColumn<Customer>[]>(
@@ -157,7 +171,7 @@ export function CustomersPage() {
         emptyTitle="No customers yet"
         emptyMessage="Add your first customer to start taking orders."
         toolbar={
-          can("customers.create") && (
+          canCreate && (
             <Button
               onClick={() => {
                 setEditing(null)
@@ -171,7 +185,7 @@ export function CustomersPage() {
         }
       />
 
-      <CustomerFormDialog open={formOpen} onOpenChange={setFormOpen} customer={editing} onSaved={fetchCustomers} />
+      <CustomerFormDialog open={formOpen || createFromLink} onOpenChange={closeForm} customer={editing} onSaved={fetchCustomers} />
 
       <MoneyDialog
         open={!!settling}

@@ -87,7 +87,7 @@ class OwnerReportView(APIView):
     permission_classes = [IsOwner]
     message = ''
 
-    def get(self, request):
+    def get(self, request, **kwargs):
         with snapshot():
             data = self.report(request, _branch_id(request))
         return BaseResult.ok(data, self.message).to_response()

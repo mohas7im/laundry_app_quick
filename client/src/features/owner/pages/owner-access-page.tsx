@@ -165,7 +165,7 @@ function AddEmailForm() {
           <FieldError>{fieldError}</FieldError>
         ) : (
           <FieldDescription>
-            Only add people you trust with the whole business. They sign in with "Owner: Sign in with Google" on the
+            Only add people you trust with the whole business. They sign in with "Sign in with Google" on the
             login page. The first Google account that signs in with an email is the only one accepted for it.
           </FieldDescription>
         )}

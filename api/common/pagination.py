@@ -26,10 +26,11 @@ class Pagination(BasePagination):
     page_size_param = 'page_size'
     default_page_size = 10
     max_page_size = 100
+    always_paginate = False
 
     def paginate_queryset(self, queryset, request, view=None):
         params = request.query_params
-        if self.page_number_param not in params and self.page_size_param not in params:
+        if not self.always_paginate and self.page_number_param not in params and self.page_size_param not in params:
             return None  # not asked for: return the whole list
 
         self.page_number = self._positive_int(params, self.page_number_param, 1)

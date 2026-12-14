@@ -3,11 +3,8 @@ import getpass
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
-from django.db import transaction
 
 from accounts.models import User
-from roles.models import Permission, Role, RolePermission, UserRole
-from roles.seed import ensure_owner_role
 
 
 class Command(BaseCommand):
@@ -45,8 +42,5 @@ class Command(BaseCommand):
         if not password:
             raise CommandError('Password is required.')
 
-        with transaction.atomic():
-            owner_role = ensure_owner_role(Role, RolePermission, Permission)
-            user = User.objects.create_user(email=email, password=password, full_name=name, phone=opts['phone'])
-            UserRole.objects.create(user=user, role=owner_role, branch=None)
+        User.objects.create_superuser(email=email, password=password, full_name=name, phone=opts['phone'])
         self.stdout.write(self.style.SUCCESS(f'Owner {name} <{email}> created.'))

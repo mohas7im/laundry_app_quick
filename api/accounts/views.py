@@ -27,7 +27,7 @@ from .serializers import (
     is_owner_user,
     other_active_owner_exists,
 )
-from .tokens import build_tokens, revoke_all_sessions, token_is_current
+from .tokens import build_tokens, remember_of, revoke_all_sessions, token_is_current
 
 
 def _auth_response(request, message, user, refresh, access_token, access, active):
@@ -76,7 +76,8 @@ class LoginView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data['user']
 
-        tokens = build_tokens(user, serializer.validated_data.get('branch_id'))
+        tokens = build_tokens(user, serializer.validated_data.get('branch_id'),
+                              remember=serializer.validated_data['remember_me'])
         update_last_login(None, user)
         return _auth_response(request, 'Logged in successfully.', user, *tokens)
 
@@ -104,7 +105,7 @@ class RefreshView(APIView):
             return self._reject()
 
         old.blacklist()
-        refresh, access_token, _, active = build_tokens(user, old.get('active_branch_id'))
+        refresh, access_token, _, active = build_tokens(user, old.get('active_branch_id'), remember=remember_of(old))
         get_token(request)
         data = {'active_branch_id': str(active.branch.id) if active else None}
         response = BaseResult.ok(data, 'Token refreshed.').to_response()
@@ -129,7 +130,7 @@ class SwitchBranchView(APIView):
             return BaseResult.failure(ErrorCode.PERMISSION_DENIED, 'You do not have access to this branch.').to_response()
 
         _blacklist_cookie_refresh(request)
-        tokens = build_tokens(request.user, branch_id)
+        tokens = build_tokens(request.user, branch_id, remember=remember_of(request.auth))
         return _auth_response(request, 'Branch switched.', request.user, *tokens)
 
 
@@ -164,7 +165,7 @@ class ChangePasswordView(APIView):
 
         # Log out other devices, then issue a fresh pair for this session (same branch).
         revoke_all_sessions(request.user)
-        refresh, access_token, _, _ = build_tokens(request.user, _token_branch_id(request))
+        refresh, access_token, _, _ = build_tokens(request.user, _token_branch_id(request), remember=remember_of(request.auth))
         response = BaseResult.ok(message='Password changed.').to_response()
         return set_auth_cookies(response, access_token, refresh)
 
@@ -173,7 +174,7 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
     """Users menu: view/create/edit/delete accounts. Only owners may change an owner's account."""
     serializer_class = StaffUserSerializer
     permission_classes = [menu_permission('users')]
-    search_fields = ['full_name', 'email', 'phone']
+    search_fields = ['full_name', 'username', 'email', 'phone']
 
     def get_queryset(self):
         return User.objects.prefetch_related('user_roles__role', 'user_roles__branch')
@@ -189,17 +190,40 @@ class StaffUserViewSet(ResultViewSetMixin, viewsets.ModelViewSet):
         if is_owner_user(target) and not self.request._access.is_owner:
             raise exceptions.PermissionDenied('Only an owner can change an owner account.')
 
-    def perform_update(self, serializer):
-        self._guard_owner_target(serializer.instance)
-        was_active = serializer.instance.is_active
-        user = serializer.save()
-        # Deactivated or password reset → end their sessions.
-        if (was_active and not user.is_active) or serializer.validated_data.get('password'):
-            revoke_all_sessions(user)
-        if serializer.validated_data.get('password'):
-            audit.record(self.request.user, audit.USER_PASSWORD_SET, target=user.email,
-                         detail='Set on the Users form. Sessions ended.')
+    @staticmethod
+    def _snapshot(user):
+        roles = sorted((str(ur.role_id), str(ur.branch_id or '')) for ur in user.user_roles.all())
+        return {'username': user.username, 'email': user.email, 'full_name': user.full_name, 'phone': user.phone,
+                'is_active': user.is_active, 'roles': roles}
 
+    def perform_create(self, serializer):
+        user = serializer.save()
+        audit.record(self.request.user, audit.USER_UPDATED, target=user.audit_name, detail='User created.')
+
+    def perform_update(self, serializer):
+        # one transaction, target row locked: the permission checks below read the same row they then change
+        with transaction.atomic():
+            locked = User.objects.select_for_update().get(pk=serializer.instance.pk)
+            self._guard_owner_target(locked)
+            before = self._snapshot(self.get_queryset().get(pk=locked.pk))
+            if ('username' in serializer.validated_data and serializer.validated_data['username'] != before['username']
+                    and not self.request._access.is_owner):
+                raise exceptions.PermissionDenied('Only an owner can change a username.')
+            was_active = before['is_active']
+            user = serializer.save()
+            user = self.get_queryset().get(pk=user.pk)  # fresh roles
+            after = self._snapshot(user)
+            changed = [k for k in after if after[k] != before[k]]
+            # a new username or new roles: the old sessions no longer describe this user
+            if (was_active and not user.is_active) or serializer.validated_data.get('password') or {'username', 'roles'} & set(changed):
+                revoke_all_sessions(user)
+            if changed:
+                names = {'full_name': 'name', 'is_active': 'active', 'roles': 'roles/branches'}
+                audit.record(self.request.user, audit.USER_UPDATED, target=before['username'] or before['email'] or user.audit_name,
+                             detail='Changed: ' + ', '.join(names.get(k, k) for k in changed) + '.')
+            if serializer.validated_data.get('password'):
+                audit.record(self.request.user, audit.USER_PASSWORD_SET, target=user.audit_name,
+                             detail='Set on the Users form. Sessions ended.')
     def perform_destroy(self, instance):
         if instance.pk == self.request.user.pk:
             raise exceptions.ValidationError({'detail': "You can't delete your own account."}, code='not_allowed')
@@ -232,6 +256,6 @@ class OwnerSetPasswordView(APIView):
         response = BaseResult.ok(message=f'Password set. {target.full_name} must log in again.').to_response()
         if target.pk == request.user.pk:
             # the owner's own password: other devices are logged out, this one gets a fresh pair
-            refresh, access_token, _, _ = build_tokens(target, _token_branch_id(request))
+            refresh, access_token, _, _ = build_tokens(target, _token_branch_id(request), remember=remember_of(request.auth))
             response = set_auth_cookies(response, access_token, refresh)
         return response

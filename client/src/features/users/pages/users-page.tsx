@@ -36,7 +36,7 @@ export function UsersPage() {
         cell: ({ row }) => (
           <div className="grid">
             <span className="font-medium">{row.original.full_name}</span>
-            <span className="text-xs text-muted-foreground">{row.original.email}</span>
+            <span className="text-xs text-muted-foreground">{row.original.username || row.original.email}</span>
           </div>
         ),
       },

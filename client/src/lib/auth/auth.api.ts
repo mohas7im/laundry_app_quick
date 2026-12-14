@@ -1,10 +1,14 @@
 import { apiClient } from "@/lib/api/client"
 import { ENDPOINTS } from "@/lib/api/endpoints"
 import { getLastBranchId } from "./active-branch"
+import { clearSessionMarker, markSession } from "./session"
 
 export interface LoginCredentials {
-  email: string
+  /** Email, or the part before the @ (the username). */
+  username: string
   password: string
+  /** "Stay signed in": a 30-day session kept by the browser, instead of about 12 hours. */
+  remember: boolean
 }
 
 /** A branch the user can work in, with the roles and permissions that apply there. */
@@ -31,6 +35,9 @@ export interface AuthUser {
   active_branch_id: string | null
   /** Every branch the user may switch to. */
   branches: UserBranch[]
+  /** False for an owner who has not verified their email yet: owner pages stay closed. */
+  profile_complete: boolean
+  verified_email: string
   date_joined: string
   last_login: string | null
 }
@@ -45,14 +52,16 @@ let cachedUser: AuthUser | null = null
 let inFlightMeRequest: Promise<AuthUser | null> | null = null
 
 export const authService = {
-  /** Logs in; Django sets the HttpOnly cookies (15m access + 7d refresh). */
+  /** Logs in; Django sets the HttpOnly cookies (15m access + a 30-day or 12-hour refresh). */
   async login(credentials: LoginCredentials): Promise<AuthUser> {
     const { data } = await apiClient.post<{ data: AuthUser }>(ENDPOINTS.auth.login, {
-      email: credentials.email.trim().toLowerCase(),
+      username: credentials.username.trim().toLowerCase(),
       password: credentials.password,
+      remember_me: credentials.remember, // the server sets how long the session lasts
       branch_id: getLastBranchId(), // land in the last-used branch if still allowed
     })
     cachedUser = data.data
+    markSession(credentials.remember)
     return data.data
   },
 
@@ -72,6 +81,7 @@ export const authService = {
     } finally {
       cachedUser = null
       inFlightMeRequest = null
+      clearSessionMarker()
     }
   },
 
@@ -113,4 +123,40 @@ export const authService = {
 
     return inFlightMeRequest
   },
+}
+
+/** Forgot password step 1: the code goes to the owner's email. The answer is always the same. */
+export async function requestPasswordReset(username: string): Promise<void> {
+  await apiClient.post(ENDPOINTS.auth.forgotPassword, { username: username.trim() }, { skipAuthRedirect: true })
+}
+
+/** Forgot password step 2: the code the owner gave + a new password. */
+export async function confirmPasswordReset(payload: { username: string; code: string; newPassword: string }): Promise<void> {
+  await apiClient.post(
+    ENDPOINTS.auth.forgotPasswordConfirm,
+    { username: payload.username.trim(), code: payload.code.trim(), new_password: payload.newPassword },
+    { skipAuthRedirect: true },
+  )
+}
+
+export interface OwnerEmailStatus {
+  verified_email: string
+  email_verified_at: string | null
+  /** First address of OWNER_GOOGLE_EMAILS: pre-fills the field. */
+  suggested_email: string
+}
+
+export async function getOwnerEmailStatus(): Promise<OwnerEmailStatus> {
+  const { data } = await apiClient.get<{ data: OwnerEmailStatus }>(ENDPOINTS.auth.ownerEmail)
+  return data.data
+}
+
+export async function sendOwnerEmailCode(email: string): Promise<void> {
+  await apiClient.post(ENDPOINTS.auth.ownerEmailSendCode, { email: email.trim() })
+}
+
+/** A right code: returns the updated user (profile_complete = true). */
+export async function verifyOwnerEmail(code: string): Promise<AuthUser> {
+  const { data } = await apiClient.post<{ data: AuthUser }>(ENDPOINTS.auth.ownerEmailVerify, { code: code.trim() })
+  return data.data
 }

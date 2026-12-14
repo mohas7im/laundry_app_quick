@@ -1,6 +1,9 @@
 import { LoaderIcon } from "lucide-react"
+import { lazy, Suspense } from "react"
 import { Navigate, Outlet, useLocation } from "react-router"
 
+import { ProfileIncomplete } from "@/features/owner/components/owner-email-verify"
+import { ownerWorkspace } from "@/features/owner/workspace"
 import { useAuth } from "@/lib/auth/use-auth"
 import { LOGIN_PATH } from "@/lib/auth/session"
 
@@ -35,6 +38,22 @@ export function RequireGuest() {
   return <Outlet />
 }
 
+const StaffDashboard = lazy(async () => {
+  const { DashboardPage } = await import("@/features/dashboard/pages/dashboard-page")
+  return { default: DashboardPage }
+})
+
+export function DashboardEntry({ shop = false }: { shop?: boolean }) {
+  const { user } = useAuth()
+  if (user?.is_owner && !shop && ownerWorkspace() === "boss") return <Navigate to="/owner" replace />
+  return <Suspense fallback={<FullPageSpinner />}><StaffDashboard /></Suspense>
+}
+
+export function LegacyOwnerLink() {
+  const { hash, search } = useLocation()
+  return <Navigate to={{ pathname: "/owner", search, hash }} replace />
+}
+
 /** Users with this permission only; others go to the dashboard. */
 export function RequirePermission({ permission }: { permission: string }) {
   const { can } = useAuth()
@@ -42,9 +61,13 @@ export function RequirePermission({ permission }: { permission: string }) {
   return <Outlet />
 }
 
-/** The owner only (the pages of the sidebar's Owner section); others go to the dashboard. */
+/**
+ * The owner only (the pages of the sidebar's Owner section); others go to the dashboard.
+ * An owner who has not verified their email sees why the page is closed, and the form to fix it.
+ */
 export function RequireOwner() {
   const { user } = useAuth()
   if (!user?.is_owner) return <Navigate to="/" replace />
+  if (!user.profile_complete) return <ProfileIncomplete />
   return <Outlet />
 }

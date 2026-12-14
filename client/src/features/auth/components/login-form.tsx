@@ -1,20 +1,12 @@
-// shadcn "login-02" block form, wired to our auth. Components are used with their
-// default Nova styles — no size/colour overrides.
+// Username + password form for the animated login page (styles in ../login.css).
 import { useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertCircleIcon, EyeIcon, EyeOffIcon } from "lucide-react"
-import { cn } from "cn"
+import { AlertCircleIcon, ArrowRightIcon, EyeIcon, EyeOffIcon, LockIcon, UserIcon } from "lucide-react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
-import { Spinner } from "@/components/ui/spinner"
 import { getApiErrorMessage } from "@/lib/api/errors"
 import { useAuth } from "@/lib/auth/use-auth"
 
-/** Only allow redirects to paths inside this app (no //evil.com or https://…). */
+/** Only allow redirects to paths inside this app (no //evil.com or https://...). */
 function safeNext(next: string | null): string {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/"
 }
@@ -39,15 +31,17 @@ function googleSignInError(reason: string | null): string | null {
   }
 }
 
-export function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
+export function LoginForm({ onForgot, ...props }: React.ComponentProps<"form"> & { onForgot?: () => void }) {
   const { login } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const expired = params.get("expired") === "1"
 
-  const [email, setEmail] = useState("")
+  const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
+  // "Stay signed in": ticked = 30 days, not ticked = about 12 hours (the server decides from this flag)
+  const [remember, setRemember] = useState(false)
   const [error, setError] = useState<string | null>(() => googleSignInError(params.get("google")))
   const [pending, setPending] = useState(false)
 
@@ -59,8 +53,8 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"form">)
     e.preventDefault()
     if (inFlight.current) return
 
-    if (!email.trim() || !password) {
-      setError("Enter your email and password.")
+    if (!username.trim() || !password) {
+      setError("Enter your username and your password.")
       return
     }
 
@@ -68,11 +62,11 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"form">)
     setError(null)
     setPending(true)
     try {
-      await login({ email, password })
+      await login({ username, password, remember })
       // Keep the spinner until the page changes.
       navigate(safeNext(params.get("next")), { replace: true })
     } catch (err) {
-      setError(getApiErrorMessage(err, "Couldn't log in. Check your connection and try again."))
+      setError(getApiErrorMessage(err, "Couldn't sign in. Check your connection and try again."))
       setPending(false)
     } finally {
       inFlight.current = false
@@ -80,80 +74,85 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"form">)
   }
 
   return (
-    <form
-      className={cn("flex flex-col gap-6", className)}
-      onSubmit={handleSubmit}
-      noValidate
-      aria-busy={pending}
-      {...props}
-    >
+    <form className="lg-form" onSubmit={handleSubmit} noValidate aria-busy={pending} {...props}>
       {/* disabled while logging in: no edits or second submit mid-request */}
-      <FieldSet disabled={pending}>
-        <FieldGroup>
-          <h1 className="text-center text-2xl font-semibold">Log in</h1>
+      <fieldset className="lg-fieldset" disabled={pending}>
+        {expired && !error && (
+          <div className="lg-alert lg-alert-info" role="status">
+            <AlertCircleIcon aria-hidden="true" />
+            <span>Your session expired. Sign in again to continue.</span>
+          </div>
+        )}
+        {error && (
+          <div className="lg-alert" role="alert">
+            <AlertCircleIcon aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
 
-          {expired && !error && (
-            <Alert>
-              <AlertCircleIcon />
-              <AlertDescription>Your session expired. Log in again to continue.</AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-
-          <Field>
-            <FieldLabel htmlFor="email">Email</FieldLabel>
-            <Input
-              id="email"
-              size="lg"
-              type="email"
-              inputMode="email"
+        <div className="lg-field">
+          <label htmlFor="username">Username</label>
+          <div className="lg-input-wrap">
+            <UserIcon className="lg-icon" aria-hidden="true" />
+            <input
+              id="username"
+              name="username"
+              type="text"
               autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               autoFocus
               required
-              placeholder="you@yourshop.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              placeholder="e.g. comfort"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
             />
-          </Field>
+          </div>
+        </div>
 
-          <Field>
-            <FieldLabel htmlFor="password">Password</FieldLabel>
-            <InputGroup size="lg">
-              <InputGroupInput
-                id="password"
-                type={showPassword ? "text" : "password"}
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-sm"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-          </Field>
+        <div className="lg-field">
+          <label htmlFor="password">Password</label>
+          <div className="lg-input-wrap">
+            <LockIcon className="lg-icon" aria-hidden="true" />
+            <input
+              id="password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="lg-eye"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((v) => !v)}
+            >
+              {showPassword ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
 
-          <Field>
-            <Button type="submit" size="xl">
-              {pending && <Spinner data-icon="inline-start" />}
-              Log in
-            </Button>
-            <FieldDescription className="text-center">Forgot your password? Contact your administrator.</FieldDescription>
-          </Field>
-        </FieldGroup>
-      </FieldSet>
+        <label className="lg-check">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          <span>Stay signed in</span>
+        </label>
+
+        <button type="submit" className="lg-submit">
+          {pending ? <span className="lg-spinner" aria-hidden="true" /> : null}
+          Sign in
+          {!pending && <ArrowRightIcon aria-hidden="true" />}
+        </button>
+      </fieldset>
+      {onForgot && (
+        <button type="button" className="lg-link" onClick={onForgot}>
+          Forgot your password?
+        </button>
+      )}
     </form>
   )
 }

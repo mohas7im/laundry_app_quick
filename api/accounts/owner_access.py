@@ -16,7 +16,8 @@ The list (table `owner_google_emails`)
   domain. Anything else is refused and audited. After enrollment the id is what counts.
 
 The account (one per Google email, for every branch)
-- A listed, Google-verified email signs in as the user with that email.
+- A listed, Google-verified email signs in as the linked user, or falls back to the user with that
+  email. An owner who verifies a listed email by code links it to their existing account.
 - No such user yet: one is created with the Owner role for all branches and no password
   (it can only sign in with Google).
 - A user with that email exists but is not an owner, or is switched off: sign-in is refused.
@@ -118,9 +119,8 @@ def google_vouches_for(claims: dict, email: str) -> bool:
 
 def _user_of(entry: OwnerGoogleEmail) -> User | None:
     """
-    The user behind a list entry, locked until the transaction ends: the one that signed in through
-    the entry, else the one linked to this email (OwnerEmailLink, which outlives an entry that was
-    removed and added again, and a change of the user's own email), else the user whose email it is.
+    The user behind a list entry, locked until the transaction ends: the entry's linked user,
+    else the durable email link, else the user whose email it is.
     """
     users = User.objects.select_for_update()
     bound = entry.bound_user_id()
@@ -137,6 +137,37 @@ def _account_of(entry: OwnerGoogleEmail) -> User | None:
     """
     user = _user_of(entry)
     return user if user is not None and (entry.bound_user_id() or is_owner_user(user)) else None
+
+
+def link_verified_email(user: User, email: str) -> bool:
+    """Link a code-verified, listed email. Return False if the address is tied to another account.
+
+    Call in the verification transaction after ensure_seeded(). The list row serializes linking
+    with Google sign-in and removal.
+    """
+    email = normalize(email)
+    entry = OwnerGoogleEmail.objects.select_for_update().filter(email=email).first()
+    if entry is None:
+        return True
+
+    account = _user_of(entry)
+    link = OwnerEmailLink.objects.filter(email=email).first()
+    if (
+        (account is not None and account.pk != user.pk)
+        or (link is not None and link.user_id != user.pk)
+        or (entry.google_sub and account is None)
+    ):
+        audit.record(user, audit.OWNER_EMAIL_LINK_CONFLICT, target=email,
+                     detail='Verified by code, but already tied to a different account.')
+        return False
+
+    if entry.user_id != user.pk:
+        entry.user = user
+        entry.save(update_fields=['user'])
+    if link is None:
+        OwnerEmailLink.objects.create(email=email, user=user)
+        audit.record(user, audit.OWNER_EMAIL_LINKED, target=email, detail='Linked after email verification by code.')
+    return True
 
 
 def add_email(actor: User, email: str) -> OwnerGoogleEmail:

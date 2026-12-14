@@ -1,7 +1,7 @@
 import type { ComponentType } from "react"
 import { createBrowserRouter } from "react-router"
 
-import { FullPageSpinner, RequireAuth, RequireGuest, RequireOwner, RequirePermission } from "@/components/auth/route-guards"
+import { DashboardEntry, FullPageSpinner, LegacyOwnerLink, RequireAuth, RequireGuest, RequireOwner, RequirePermission } from "@/components/auth/route-guards"
 import { AppLayout } from "@/components/layout/app-layout"
 import { LoginPage } from "@/features/auth/pages/login-page"
 import { LOGIN_PATH } from "@/lib/auth/session"
@@ -29,14 +29,25 @@ export const router = createBrowserRouter([
     // first load straight onto a lazy page (e.g. a refresh on /orders)
     hydrateFallbackElement: <FullPageSpinner />,
     children: [
+      { path: "owner/dashboard", element: <LegacyOwnerLink /> },
+      {
+        element: <RequireOwner />,
+        children: [
+          {
+            path: "owner",
+            lazy: lazyPage(() => import("@/features/owner/pages/boss-app-page"), (m) => m.BossAppPage),
+          },
+        ],
+      },
       {
         path: "/",
         element: <AppLayout />,
         children: [
           {
             index: true,
-            lazy: lazyPage(() => import("@/features/dashboard/pages/dashboard-page"), (m) => m.DashboardPage),
+            element: <DashboardEntry />,
           },
+          { path: "shop", element: <DashboardEntry shop /> },
 
           // counter
           {

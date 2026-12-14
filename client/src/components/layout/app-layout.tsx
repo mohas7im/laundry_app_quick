@@ -4,6 +4,7 @@ import { Building2Icon } from "lucide-react"
 
 import { AppSidebar } from "@/components/layout/app-sidebar"
 import { SiteHeader } from "@/components/layout/site-header"
+import { ProfileIncompleteBanner } from "@/features/owner/components/owner-email-verify"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth } from "@/lib/auth/use-auth"
@@ -48,6 +49,7 @@ export function AppLayout() {
       <AppSidebar variant="inset" />
       <SidebarInset className="min-w-0">
         <SiteHeader />
+        <ProfileIncompleteBanner />
         {/* min-w-0: let wide content (tables) scroll inside the page instead of widening it */}
         <main className="flex min-w-0 flex-1 flex-col gap-6 p-4 lg:p-6">
           <Outlet />

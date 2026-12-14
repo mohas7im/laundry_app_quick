@@ -19,6 +19,7 @@ change reaches the user within one access-token lifetime.
 the user's current one (accounts/authentication.py), so revoke_all_sessions ends access
 tokens at once, not only at their 15-minute expiry.
 """
+from django.conf import settings
 from django.db.models import F
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -29,16 +30,30 @@ from .models import User
 TOKEN_VERSION_CLAIM = 'tv'
 
 
-def build_tokens(user, branch_id=None):
+REMEMBER_CLAIM = 'remember'
+
+
+def remember_of(token, default=True) -> bool:
+    """"Stay signed in" of the session this token belongs to (kept through every refresh and branch switch).
+    A token made before the claim existed was a persistent one."""
+    return bool(token.get(REMEMBER_CLAIM, default)) if token is not None else default
+
+
+def build_tokens(user, branch_id=None, remember=True):
     """
     Issue a refresh/access pair for `user`, scoped to `branch_id` if the user can
     access it, otherwise to their first accessible branch (or none).
+    `remember`: "Stay signed in" ticked = the refresh token lives REFRESH_TOKEN_LIFETIME (30 days);
+    not ticked = AUTH_SESSION['SHORT_REFRESH_LIFETIME'] (12 hours), and cookies.py makes it a session cookie.
     Returns (refresh, access, access_info, active BranchAccess or None).
     """
     access = get_access(user)
     active = (access.branch(branch_id) if branch_id else None) or (access.branches[0] if access.branches else None)
 
     refresh = RefreshToken.for_user(user)
+    if not remember:
+        refresh.set_exp(lifetime=settings.AUTH_SESSION['SHORT_REFRESH_LIFETIME'])
+    refresh[REMEMBER_CLAIM] = bool(remember)
     refresh[TOKEN_VERSION_CLAIM] = user.token_version
     refresh['is_owner'] = access.is_owner
     refresh['active_branch_id'] = str(active.branch.id) if active else None
