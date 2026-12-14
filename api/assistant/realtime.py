@@ -1,4 +1,3 @@
-import os
 from datetime import timedelta
 
 from django.db import transaction
@@ -17,7 +16,9 @@ from .config import (
     VOICE_SECONDS,
     VOICE_TOOL_CALLS,
     AssistantUnavailable,
+    env_value,
     limit,
+    require_voice,
 )
 from .models import Usage, VoiceLease
 from .onboarding import FACT_TOOLS, run_fact_tool
@@ -42,10 +43,11 @@ DEEP = Tool(deep_analysis, 'Ask Claude Opus for strategy or more detailed busine
 
 
 def start_voice(user, scope: Scope, sdp: str) -> dict:
+    require_voice()
     key = key_for('OPENAI_API_KEY')
-    model = os.getenv('REALTIME_MODEL', DEFAULT_REALTIME_MODEL)
+    model = env_value('REALTIME_MODEL', DEFAULT_REALTIME_MODEL)
     if model not in REALTIME_RATES:
-        raise AssistantUnavailable('Voice has not been configured with a priced model.')
+        raise AssistantUnavailable('Voice isn’t available right now, Boss. You can still ask me here in chat.')
     reservation = limit('ASSISTANT_VOICE_RESERVE_USD', '0.50').quantize(DOLLAR_SCALE)
     if not reservation:
         raise AssistantUnavailable('Voice is disabled. You can continue in chat.')
@@ -84,9 +86,10 @@ def start_voice(user, scope: Scope, sdp: str) -> dict:
 
 
 def voice_lease(user, lease_id) -> VoiceLease:
+    require_voice()
     lease = VoiceLease.objects.filter(pk=lease_id, usage__user=user, expires_at__gt=timezone.now()).first()
     if lease is None:
-        raise NotFound('This voice session has ended. Tap Talk to start again.')
+        raise NotFound('That voice session has ended, Boss. You can keep going in chat.')
     return lease
 
 

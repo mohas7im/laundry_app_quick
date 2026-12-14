@@ -11,7 +11,7 @@ from .models import SpendLock, Usage, VoiceLease, VoiceUsageEvent
 
 DOLLAR_SCALE = Decimal('0.00000001')
 MILLION = Decimal(1000000)
-BUDGET_MESSAGE = 'The assistant has reached its spending limit. Please try again after the budget resets.'
+BUDGET_MESSAGE = 'I’ve hit my spending limit, Boss. Try again later.'
 VOICE_BUDGET_MESSAGE = 'This voice session reached its spending limit. You can continue in chat.'
 
 

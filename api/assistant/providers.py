@@ -1,9 +1,8 @@
 import json
-import os
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .config import AssistantUnavailable
+from .config import AssistantUnavailable, env_value
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -16,9 +15,9 @@ MAX_RESPONSE_BYTES = 256_000
 
 
 def key_for(name: str) -> str:
-    key = os.getenv(name, '')
+    key = env_value(name, '')
     if not key:
-        raise AssistantUnavailable('This assistant feature is unavailable until it is configured.')
+        raise AssistantUnavailable()
     return key
 
 

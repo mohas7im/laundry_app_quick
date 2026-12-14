@@ -1,9 +1,8 @@
-import os
-
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.exceptions import Throttled
 from rest_framework.views import APIView
 
 from accounts.access import IsOwner
@@ -13,7 +12,7 @@ from reports.owner_views import _branch_id
 
 from .budget import VOICE_BUDGET_MESSAGE, record_voice_usage
 from .chat import answer
-from .config import AssistantUnavailable
+from .config import AssistantUnavailable, env_value
 from .models import BusinessFact, IdeaDraft
 from .onboarding import confirm_fact
 from .realtime import start_voice, voice_lease, voice_tool
@@ -33,6 +32,8 @@ class OwnerAssistantView(APIView):
     def handle_exception(self, exc: Exception):
         if isinstance(exc, AssistantUnavailable):
             return BaseResult.failure(exc.code, str(exc)).to_response()
+        if isinstance(exc, Throttled):
+            exc.detail = 'Let’s pause for a bit, Boss. You can try again later.'
         return super().handle_exception(exc)
 
 
@@ -51,11 +52,12 @@ class ChatInput(serializers.Serializer):
     question = serializers.CharField(max_length=1500)
     deep = serializers.BooleanField(default=False)
     history = Turn(many=True, max_length=12, default=list)
-    quick = serializers.ChoiceField(choices=('sales', 'money', 'attention'), required=False)
+    quick = serializers.ChoiceField(choices=('sales', 'sales_today', 'money', 'attention'), required=False)
 
 
 QUICK_TOOLS = {
     'sales': ('sales_trend', {'period': 'week', 'granularity': 'day'}),
+    'sales_today': ('sales_trend', {'period': 'today', 'granularity': 'hour'}),
     'money': ('money_due', {'aging': True}),
     'attention': ('orders_backlog', {}),
 }
@@ -189,5 +191,5 @@ class ShareView(OwnerAssistantView):
     throttle_classes = (ShareThrottle,)
 
     def post(self, request, pk: int):
-        recipient = os.getenv('SALMAN_EMAIL', 'salmaanfariz00@gmail.com')
+        recipient = env_value('SALMAN_EMAIL', 'salmaanfariz00@gmail.com')
         return BaseResult.ok(IdeaSerializer(share_idea(pk, recipient)).data).to_response()

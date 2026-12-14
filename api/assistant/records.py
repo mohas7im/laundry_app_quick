@@ -37,15 +37,15 @@ def share_idea(pk: int, recipient: str) -> IdeaDraft:
     if idea.shared_at is not None:
         return idea
     if not recipient or settings.MAILERS['default']['BACKEND'].endswith('.console.EmailBackend'):
-        raise AssistantUnavailable('Sharing is unavailable until your administrator configures email.')
+        raise AssistantUnavailable('Your idea is saved, Boss. I can’t email it right now.')
     body = (f'{idea.title}\n\nProblem\n{idea.problem}\n\nProposal\n{idea.proposal}\n\n'
             f'Acceptance criteria\n{idea.acceptance_criteria}\n')
     try:
         sent = send_mail('Comfort Plus Laundry - idea for review', body, settings.DEFAULT_FROM_EMAIL, [recipient])
     except (OSError, ValueError) as exc:
-        raise AssistantUnavailable('The idea is still saved. Email is temporarily unavailable.') from exc
+        raise AssistantUnavailable('Your idea is saved, Boss. I couldn’t send the email. Try again later.') from exc
     if not sent:
-        raise AssistantUnavailable('The idea is still saved. Email is temporarily unavailable.')
+        raise AssistantUnavailable('Your idea is saved, Boss. I couldn’t send the email. Try again later.')
     idea.status = IdeaDraft.Status.SHARED
     idea.shared_at = timezone.now()
     idea.save(update_fields=['status', 'shared_at'])

@@ -18,7 +18,8 @@ from orders.models import Order, OrderStatusHistory
 from reports.test_owner import NOW, at
 
 from .budget import VOICE_BUDGET_MESSAGE, reserve
-from .config import SYSTEM, AssistantUnavailable
+from .chat import DEFAULT_DEEP_MODEL, DEFAULT_MODEL
+from .config import DEFAULT_REALTIME_MODEL, SYSTEM, AssistantUnavailable
 from .models import BusinessFact, ToolAudit, Usage, VoiceLease
 from .onboarding import business_facts
 from .tools import TOOLS, Scope
@@ -26,7 +27,7 @@ from .tools import TOOLS, Scope
 ROOT = '/api/owner/assistant/'
 SAMPLE_MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
 ENV = {'ANTHROPIC_API_KEY': 'test-key', 'OPENAI_API_KEY': 'test-key',
-       'ASSISTANT_DAILY_USD': '3', 'ASSISTANT_MONTHLY_USD': '25',
+       'ASSISTANT_VOICE_ENABLED': 'true', 'ASSISTANT_DAILY_USD': '3', 'ASSISTANT_MONTHLY_USD': '25',
        'ASSISTANT_VOICE_RESERVE_USD': '0.50', 'ASSISTANT_MODEL': 'claude-sonnet-5-5',
        'ASSISTANT_DEEP_MODEL': 'claude-opus-5-5', 'REALTIME_MODEL': 'gpt-realtime'}
 USAGE = {'input_tokens': 500, 'output_tokens': 20}
@@ -169,6 +170,47 @@ class AssistantTests(Base):
         data = self.result(self.client.post(ROOT + 'chat/', {'question': 'Sales?', 'quick': 'sales'}))
         self.assertEqual(len(data['charts'][0]['data']['points']), 7)
         self.assertEqual(provider.call_args.args[2]['tool_choice']['type'], 'auto')
+
+    @patch('assistant.chat.post_json')
+    def test_empty_chat_settings_use_defaults_and_today_shortcut(self, provider):
+        order = self.order('Synthetic-today-sale', self.dxb, '100.00', '0.00')
+        Order.objects.filter(pk=order.pk).update(created_at=NOW - timedelta(hours=1))
+        provider.return_value = {'usage': USAGE, 'content': [{'type': 'text', 'text': 'Sales.'}]}
+        names = ('ASSISTANT_MODEL', 'ASSISTANT_DEEP_MODEL', 'ASSISTANT_DAILY_USD', 'ASSISTANT_MONTHLY_USD')
+        with patch.dict('os.environ', dict.fromkeys(names, '')):
+            for deep, model in ((False, DEFAULT_MODEL), (True, DEFAULT_DEEP_MODEL)):
+                data = self.result(self.client.post(ROOT + 'chat/', {
+                    'question': 'Sales today?', 'quick': 'sales_today', 'deep': deep,
+                }, format='json'))
+                self.assertEqual(provider.call_args.args[2]['model'], model)
+                chart = data['charts'][0]['data']
+                self.assertEqual((chart['period'], chart['granularity']), ('today', 'hour'))
+                self.assertEqual(chart['points'][0]['sales'], '100.00')
+
+    @patch('assistant.realtime.post', return_value=b'v=0 test answer')
+    @patch('assistant.realtime.post_json', return_value={'value': 'test-secret'})
+    def test_empty_voice_settings_use_defaults_when_voice_is_enabled(self, mint, connect):
+        settings = {'REALTIME_MODEL': '', 'ASSISTANT_VOICE_RESERVE_USD': ''}
+        with patch.dict('os.environ', settings):
+            self.result(self.client.post(ROOT + 'voice/', {'sdp': 'v=0 synthetic SDP offer'}))
+        self.assertEqual(mint.call_args.args[2]['session']['model'], DEFAULT_REALTIME_MODEL)
+        self.assertEqual(VoiceLease.objects.get().reserved_usd, Decimal('0.50'))
+        connect.assert_called_once()
+
+    @patch('assistant.realtime.post_json')
+    def test_voice_is_off_by_default(self, provider):
+        with patch.dict('os.environ'):
+            os.environ.pop('ASSISTANT_VOICE_ENABLED', None)
+            self.result(self.client.post(ROOT + 'voice/', {'sdp': 'v=0 synthetic SDP offer'}), 503)
+            lease = '00000000-0000-4000-8000-000000000001'
+            self.result(self.client.post(ROOT + 'tool/', {
+                'lease': lease, 'name': 'orders_backlog', 'arguments': {},
+            }, format='json'), 503)
+            self.result(self.client.post(ROOT + 'voice/usage/', {
+                'lease': lease, 'response_id': 'example_response', 'input_tokens': 0, 'output_tokens': 0,
+            }), 503)
+        provider.assert_not_called()
+        self.assertFalse(VoiceLease.objects.exists())
 
     @patch('assistant.chat.post_json')
     def test_chat_caps_and_unconfigured_keys(self, provider):
@@ -371,8 +413,7 @@ class AssistantTests(Base):
             'title': 'Signage', 'problem': 'Hard to see', 'proposal': 'Replace sign',
             'acceptance_criteria': 'Readable from the entrance',
         }), 201)
-        with patch.dict('os.environ'):
-            os.environ.pop('SALMAN_EMAIL', None)
+        with patch.dict('os.environ', {'SALMAN_EMAIL': ''}):
             self.result(self.client.post(ROOT + f'ideas/{idea["id"]}/share/'))
         self.assertEqual(mail.outbox[0].to, ['salmaanfariz00@gmail.com'])
 

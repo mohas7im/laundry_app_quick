@@ -1,11 +1,10 @@
 import json
-import os
 from time import monotonic
 
 from rest_framework.exceptions import NotFound, ValidationError
 
 from .budget import cost, reserve, settle
-from .config import MAX_TOOL_CALLS, SYSTEM, AssistantUnavailable
+from .config import MAX_TOOL_CALLS, SYSTEM, AssistantUnavailable, env_value
 from .onboarding import FACT_TOOLS, run_fact_tool
 from .providers import key_for, post_json
 from .tools import TOOLS, Scope, run_tool
@@ -48,9 +47,10 @@ def claude_call(user, key: str, payload: dict, deadline: float) -> dict:
 def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = False,
            history: list | None = None, prefetch: tuple[str, dict] | None = None, voice: bool = False) -> dict:
     key = key_for('ANTHROPIC_API_KEY')
-    model = os.getenv('ASSISTANT_DEEP_MODEL', DEFAULT_DEEP_MODEL) if deep else os.getenv('ASSISTANT_MODEL', DEFAULT_MODEL)
+    model = (env_value('ASSISTANT_DEEP_MODEL', DEFAULT_DEEP_MODEL) if deep
+             else env_value('ASSISTANT_MODEL', DEFAULT_MODEL))
     if model not in RATES:
-        raise AssistantUnavailable('This assistant model is unavailable until it is configured.')
+        raise AssistantUnavailable()
     messages = [*(history or []), {'role': 'user', 'content': question}]
     facts = {name: tool for name, tool in FACT_TOOLS.items() if not voice or name == 'business_facts'}
     tools = [{'name': name, 'description': tool.description, 'input_schema': tool.schema()}
@@ -112,4 +112,4 @@ def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = Fa
                 content.update(is_error=True, content='Tool call limit reached. Answer with the data already available.')
             results.append(content)
         messages.append({'role': 'user', 'content': results})
-    raise AssistantUnavailable('The assistant could not complete that answer. Please ask a narrower question.')
+    raise AssistantUnavailable('I couldn’t finish that one, Boss. Try asking about one thing at a time.')
