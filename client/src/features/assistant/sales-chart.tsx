@@ -6,19 +6,22 @@ import { Button } from "@/components/ui/button"
 import { formatMoney, shopDateFormat } from "@/lib/format"
 import type { Chart, Coverage } from "./api"
 
-const stamp = shopDateFormat({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+const stamp = shopDateFormat({ hour: "2-digit", minute: "2-digit", hour12: false })
 const day = shopDateFormat({ day: "numeric", month: "short" })
 const hour = shopDateFormat({ hour: "numeric", minute: "2-digit" })
 
-export function Source({ coverage, as_of, coverage_note, period }: Coverage & { period?: string }) {
+export function Source({ coverage, as_of, coverage_note, period, data_source }: Coverage & {
+  period?: string; data_source?: "live" | "test"
+}) {
   return (
     <p className="assistant-source">
-      <Database aria-hidden="true" />{period && `${period} · `}{coverage_note && `${coverage_note} · `}{coverage.join(", ") || "No branches recorded"} · As of {stamp.format(new Date(as_of))}
+      <Database aria-hidden="true" />{data_source === "live" ? "Live data" : "Test data"} · {coverage.join(", ") || "No branches recorded"} · updated {stamp.format(new Date(as_of))}
+      {(period || coverage_note) && <small>{[period, coverage_note].filter(Boolean).join(" · ")}</small>}
     </p>
   )
 }
 
-export function SalesChart({ chart, showSource }: { chart: Chart; showSource: boolean }) {
+export function SalesChart({ chart, showSource, dataSource }: { chart: Chart; showSource: boolean; dataSource?: "live" | "test" }) {
   const [kind, setKind] = useState<"line" | "bar">("line")
   const Plot = kind === "line" ? LineChart : BarChart
   const data = chart.data.points.map((point) => ({
@@ -40,6 +43,6 @@ export function SalesChart({ chart, showSource }: { chart: Chart; showSource: bo
           : <Bar dataKey="sales" name="Sales" fill="#373d8d" radius={[5, 5, 0, 0]} />}
       </Plot>
     </ResponsiveContainer>
-    {showSource && <Source {...chart} />}
+    {showSource && <Source {...chart} data_source={dataSource} />}
   </figure>
 }

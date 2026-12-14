@@ -1,72 +1,83 @@
-import { ChartNoAxesColumnIncreasing, Database, FileText, Lightbulb, Send, Sparkles, UserRound } from "lucide-react"
+import { Check, ChevronRight, Copy, Lightbulb, SquarePen } from "lucide-react"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { shopDateFormat } from "@/lib/format"
-import type { Answer } from "./api"
+import type { Answer, Quick } from "./api"
 import { Prose, ResponseBlock, type Action } from "./blocks"
 import { SalesChart, Source } from "./sales-chart"
 
-const clock = shopDateFormat({ hour: "numeric", minute: "2-digit" })
-const actions = {
-  overdue_orders: { label: "Overdue orders", prompt: "List the overdue orders. Which should I handle first?", Icon: FileText },
-  unpaid_orders: { label: "Show unpaid orders", prompt: "Show me the unpaid orders. Which should I follow up on first?", Icon: Database },
-  sales_report: { label: "View sales report", prompt: "How are sales doing today? Show me an hourly chart.", Icon: ChartNoAxesColumnIncreasing },
-  draft_reminder: { label: "Draft follow-up", prompt: "Draft a short, friendly follow-up based on your last recommendation. Ask me who it is for if you need to.", Icon: Send },
-} satisfies Record<Action, { label: string; prompt: string; Icon: typeof FileText }>
-
-function Time({ value }: { value: string }) {
-  return <time dateTime={value}>{clock.format(new Date(value))}</time>
+const clock = shopDateFormat({ hour: "2-digit", minute: "2-digit", hour12: false })
+const actions: Record<Action, { label: string; prompt: string; Icon: typeof Copy; quick?: Quick }> = {
+  overdue_orders: { label: "See late orders", prompt: "List the overdue orders. Which should I handle first?", Icon: ChevronRight, quick: "overdue" },
+  unpaid_orders: { label: "See unpaid orders", prompt: "Which customers have open balances, and who should I follow up on first?", Icon: ChevronRight, quick: "unpaid" },
+  sales_report: { label: "View sales report", prompt: "How are sales doing today? Show me an hourly chart.", Icon: ChevronRight, quick: "sales_today" },
+  draft_reminder: { label: "Draft reminder", prompt: "Draft a short, friendly reminder based on your last recommendation. Ask me who it is for if you need to.", Icon: SquarePen },
 }
 
 export function UserMessage({ question, sent }: { question: string; sent: string }) {
   return <div className="assistant-user">
-    <div><p className="assistant-user-bubble">{question}</p><Time value={sent} /></div>
-    <span className="assistant-user-icon"><UserRound aria-hidden="true" /></span>
+    <p className="assistant-user-bubble">{question}</p>
+    <time dateTime={sent}>{clock.format(new Date(sent))}</time>
   </div>
 }
 
-export function AnswerCard({ result, send, useInIdea, busy }: {
-  result: Answer; send: (prompt: string) => void; useInIdea: () => void; busy: boolean
+export function AnswerCard({ result, send, useInIdea, openMemory, busy }: {
+  result: Answer; send: (prompt: string, quick?: Quick) => void; useInIdea: () => void; openMemory: () => void; busy: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [copyStatus, setCopyStatus] = useState("")
   const blocks = result.blocks ?? []
-  const hasReport = result.checked_data || blocks.some((block) => block.type !== "text") || result.charts.length > 0
-  if (!hasReport) return <p className="assistant-reply assistant-plain">
-    {result.answer}
-  </p>
-
+  const hasReport = Boolean(result.checked_data || result.charts.length || blocks.length)
   const buttons = [...new Set(blocks.flatMap((block) => block.type === "action_buttons" ? block.items : []))]
   const followUps = [...new Set(blocks.flatMap((block) => block.type === "follow_up_questions" ? block.items : []))]
   const period = blocks.find((block) => block.type === "data_source")?.period
 
-  return <article className="assistant-bubble assistant-report">
-    <header className="assistant-answer-heading">
-      <span className="assistant-mark"><Sparkles aria-hidden="true" /></span>
-      <div><h2>Laundry Assistant</h2></div>
-      <Time value={result.as_of} />
-    </header>
-    {blocks.length ? blocks.map((block, index) => <ResponseBlock key={index} block={block} />)
-      : <Prose text={result.answer} />}
-    {result.charts.map((series, index) => <SalesChart key={index} chart={series}
-      showSource={series.as_of !== result.as_of || series.coverage.join() !== result.coverage.join()} />)}
-    {result.checked_data !== false && <Source {...result} period={period} />}
-    <div className="assistant-controls">
-      {buttons.map((action) => {
-        const { label, prompt, Icon } = actions[action]
-        return <Button key={action} variant="outline" size="sm" disabled={busy} onClick={() => send(prompt)}>
-          <Icon aria-hidden="true" />{label}
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(result.answer)
+      setCopyStatus("Copied")
+    } catch {
+      setCopyStatus("Couldn’t copy")
+    }
+  }
+
+  return <>
+    <article className="assistant-bubble assistant-report">
+      {blocks.length ? blocks.map((block, index) => <ResponseBlock key={index} block={block} />) : <Prose text={result.answer} />}
+      {result.charts.map((series, index) => <SalesChart key={index} chart={series} dataSource={result.data_source}
+        showSource={series.as_of !== result.as_of || series.coverage.join() !== result.coverage.join()} />)}
+      {(hasReport || result.memory_pending) && <div className="assistant-controls assistant-answer-actions">
+        {buttons.map((action, index) => {
+          const { label, prompt, Icon, quick } = actions[action]
+          return <Button key={action} className={index ? "assistant-secondary" : "assistant-primary"}
+            variant={index ? "outline" : "default"} disabled={busy}
+            onClick={() => send(prompt, quick)}>
+            {action === "draft_reminder" && <Icon aria-hidden="true" />}{label}
+            {action !== "draft_reminder" && <Icon aria-hidden="true" />}
+          </Button>
+        })}
+        {blocks.length > 0 && <Button variant="ghost" aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}>{expanded ? "Hide full answer" : "Full answer"}</Button>}
+        {hasReport && <Button variant="ghost" onClick={useInIdea}><Lightbulb aria-hidden="true" />Use in an idea</Button>}
+        {result.memory_pending && <Button variant="outline" onClick={openMemory}>Review what I learned</Button>}
+      </div>}
+      {expanded && <Prose text={result.answer} />}
+      <footer className="assistant-answer-footer">
+        {hasReport && <Source {...result} period={period} />}
+        {copyStatus && <span role="status">{copyStatus}</span>}
+        <Button type="button" variant="outline" size="icon" aria-label="Copy answer" onClick={() => void copy()}>
+          {copyStatus === "Copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
         </Button>
-      })}
-      {blocks.length > 0 && <Button variant="outline" size="sm" aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}>{expanded ? "Show less" : "Show more"}</Button>}
-      <Button variant="outline" size="sm" onClick={useInIdea}><Lightbulb aria-hidden="true" />Use in an idea</Button>
-    </div>
-    {expanded && <Prose text={result.answer} />}
-    {followUps.length > 0 && <div className="assistant-controls assistant-followups" aria-label="Follow-up questions">
-      {followUps.map((prompt) => <Button key={prompt} variant="ghost" size="sm" disabled={busy} onClick={() => send(prompt)}>
-        {prompt}
-      </Button>)}
+      </footer>
+    </article>
+    {followUps.length > 0 && <div className="assistant-quick-replies">
+      <h2>Quick replies</h2>
+      <div className="assistant-controls" aria-label="Follow-up questions">
+        {followUps.map((prompt) => <Button key={prompt} variant="ghost" disabled={busy} onClick={() => send(prompt)}>
+          {prompt}
+        </Button>)}
+      </div>
     </div>}
-  </article>
+  </>
 }

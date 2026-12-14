@@ -7,8 +7,20 @@ export type Coverage = { coverage: string[]; as_of: string; coverage_note?: stri
 export type Point = { date: string; sales: string }
 export type Chart = Coverage & { data: { period: string; granularity: string; points: Point[] } }
 export type FactProposal = { key: string; label: string; value: string; confirmation: string }
-export type Answer = Coverage & { answer: string; charts: Chart[]; fact_proposals: FactProposal[]; blocks?: Block[]; checked_data?: boolean }
-export type Quick = "sales" | "sales_today" | "money" | "attention"
+export type Mood = "happy" | "concerned" | "neutral"
+export type Answer = Coverage & {
+  answer: string; charts: Chart[]; fact_proposals: FactProposal[]; blocks?: Block[]; checked_data?: boolean
+  mood?: Mood; data_source?: "live" | "test"; memory_pending?: boolean
+}
+export type Memory = { id: number; kind: string; text: string; source_message_date: string; active: boolean }
+export type Suggestion = {
+  topic: "money" | "orders" | "sales" | "customers"
+  title: string
+  detail: string
+  prompt: string
+}
+export type WelcomeData = Coverage & { greeting: string; small_talk: string; suggestions: Suggestion[] }
+export type Quick = "sales" | "sales_today" | "money" | "attention" | "overdue" | "unpaid"
 export type FactInput = { key: string; value: string; source: string; effective_date: string }
 export type Fact = FactInput & { id: number; history: (FactInput & { recorded_until: string })[] }
 export type IdeaInput = { title: string; problem: string; proposal: string; acceptance_criteria: string }
@@ -32,8 +44,10 @@ export type VoiceUsage = {
 }
 
 export const assistantApi = {
+  welcome: (signal: AbortSignal) => http.get<WelcomeData>(path + "welcome/", { signal }),
   chat: (question: string, history: { role: "user" | "assistant"; content: string }[], quick?: Quick, signal?: AbortSignal) =>
-    http.post<Answer>(path + "chat/", { question, history, quick, structured: true }, { timeout: 48_000, signal }),
+    http.post<Answer>(path + "chat/", { question, history, quick, structured: true, plan_b: true,
+      deep: /\b(strategy|deep analysis|business plan|growth plan|expansion plan|strategic plan)\b/i.test(question) }, { timeout: 48_000, signal }),
   voice: (sdp: string, signal: AbortSignal) =>
     http.post<Voice>(path + "voice/", { sdp }, { signal, timeout: 22_000 }),
   tool: (lease: string, name: string, args: Record<string, unknown>, signal: AbortSignal) =>
@@ -49,6 +63,11 @@ export const assistantApi = {
       cached_text_tokens: usage.input_token_details?.cached_tokens_details?.text_tokens,
       cached_audio_tokens: usage.input_token_details?.cached_tokens_details?.audio_tokens,
     }),
+  memories: (page: number, signal: AbortSignal) =>
+    http.get<Page<Memory>>(path + "memory/", { params: { page_number: page, page_size: 20 }, signal }),
+  saveMemory: (id: number, value: Partial<Pick<Memory, "text" | "active">>) =>
+    http.patch<Memory>(path + "memory/" + id + "/", value),
+  deleteMemory: (id: number) => http.delete(path + "memory/" + id + "/"),
   facts: (page: number) => http.get<Page<Fact>>(path + "facts/", { params: { page_number: page, page_size: 20 } }),
   confirmFact: (confirmation: string) => http.post<Fact>(path + "facts/confirm/", { confirmation }),
   saveFact: (value: FactInput, id?: number) => id

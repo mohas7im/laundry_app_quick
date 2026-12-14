@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react"
-import { ExternalLink, Sparkles } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
 import { Button } from "@/components/ui/button"
@@ -55,6 +54,8 @@ function OwnerMenu({ assistant, newChat }: {
           <DropdownMenuItem onClick={() => assistant("chat")}>Chat</DropdownMenuItem>
           <DropdownMenuItem onClick={() => assistant("facts")}>Facts</DropdownMenuItem>
           <DropdownMenuItem onClick={() => assistant("ideas")}>Ideas</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => assistant("memory")}>What I’ve learned about you</DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/shop" onClick={() => rememberOwnerWorkspace("full")} />}>Full software</DropdownMenuItem>
         </>}
         <DropdownMenuItem render={<Link to="/owner/users" />}>Users &amp; passwords</DropdownMenuItem>
         <DropdownMenuItem render={<Link to="/owner/access" />}>Owner access</DropdownMenuItem>
@@ -90,22 +91,24 @@ export function BossAppPage() {
     money: ["Money owed", "Payments customers still have to make"],
   }
 
+  function newChat() {
+    setChatKey((current) => current + 1)
+    setPanel("chat")
+  }
+
   return <div className={inAssistant ? "owner-dashboard assistant-active" : "owner-dashboard"}>
-    <header className="bar"><div className="barin">
+    {!inAssistant && <header className="bar"><div className="barin">
       <img src="/owner-comfort-logo.png" alt="Comfort+ Your Neighbourhood Laundry" />
-      {inAssistant && <h1 id="owner-title" className="assistant-title"><Sparkles aria-hidden="true" />Assistant</h1>}
       <Link className="full-software" to="/shop" onClick={() => rememberOwnerWorkspace("full")}>
-        Full software{inAssistant && <ExternalLink aria-hidden="true" />}
+        Full software
       </Link>
-      <OwnerMenu assistant={inAssistant ? setPanel : undefined} newChat={() => {
-        setChatKey((current) => current + 1)
-        setPanel("chat")
-      }} />
-    </div></header>
+      <OwnerMenu newChat={newChat} />
+    </div></header>}
     <main className="wrap">
-      <section className="view on" key={tab} aria-labelledby="owner-title">
+      <section className="view on" key={tab} aria-labelledby={inAssistant && panel !== "chat" ? undefined : "owner-title"}>
         {!inAssistant && <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1>{headings[tab][1] && <p>{headings[tab][1]}</p>}</div>}
-        {inAssistant && <AssistantPage key={chatKey} panel={panel} open={setPanel} />}
+        {inAssistant && <AssistantPage key={chatKey} panel={panel} open={setPanel} newChat={newChat}
+          menu={<OwnerMenu assistant={setPanel} newChat={newChat} />} />}
         {tab !== "assistant" && isLoading && <p role="status" className="flex gap-2"><Spinner />Loading dashboard…</p>}
         {tab !== "assistant" && isError && <div className="card" role="alert">Couldn’t refresh the dashboard.{" "}
           <Button variant="outline" onClick={() => void refetch()}>Try again</Button>

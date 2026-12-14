@@ -1,4 +1,4 @@
-import { ChartNoAxesColumnIncreasing, CircleAlert, Database, Package, Target, UsersRound } from "lucide-react"
+import { ChartNoAxesColumnIncreasing, CircleAlert, Lightbulb } from "lucide-react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
@@ -7,17 +7,15 @@ import { ResponseChart } from "./response-chart"
 
 type Tone = "info" | "warning" | "success"
 export type Action = "overdue_orders" | "unpaid_orders" | "sales_report" | "draft_reminder"
-const topicIcons = {
-  production: Package, collections: Database, customers: UsersRound, sales: ChartNoAxesColumnIncreasing, general: CircleAlert,
-}
+type Topic = "production" | "collections" | "customers" | "sales" | "general"
 export type ChartBlock = {
   type: "chart"; kind: "bar" | "line" | "donut"; title: string; unit: "AED" | "count" | "%"
   points: { label: string; value: string }[]
 }
 export type Block =
-  | { type: "text" | "markdown" | "recommendation"; text: string }
+  | { type: "text" | "markdown" | "recommendation" | "question"; text: string }
   | { type: "heading"; title: string }
-  | { type: "section"; topic: keyof typeof topicIcons; title: string; subtitle?: string; facts: string[] }
+  | { type: "section"; topic: Topic; title: string; subtitle?: string; facts: string[] }
   | { type: "kpi_grid"; items: { label: string; value: string; detail?: string }[] }
   | { type: "table"; title: string; columns: string[]; rows: string[][] }
   | ChartBlock
@@ -57,19 +55,17 @@ export function ResponseBlock({ block }: { block: Block }) {
       return <div className={"assistant-callout " + block.tone}>
         <ChartNoAxesColumnIncreasing aria-hidden="true" /><Prose text={block.text} />
       </div>
+    case "question":
+      return <div className="assistant-question"><Prose text={block.text} /></div>
     case "recommendation":
       return <div className="assistant-callout recommendation">
-        <Target aria-hidden="true" /><div><h3>Recommended next action</h3><Prose text={block.text} /></div>
+        <h3><Lightbulb aria-hidden="true" />My suggestion</h3><Prose text={block.text} />
       </div>
-    case "section": {
-      const Icon = topicIcons[block.topic]
-      return <section className="assistant-detail">
-        <div className="assistant-detail-heading"><span className={"assistant-tile " + block.topic}><Icon aria-hidden="true" /></span>
-          <div><h3>{block.title}</h3>{block.subtitle && <p>{block.subtitle}</p>}</div>
-        </div>
-        <ul>{block.facts.map((fact, index) => <li key={index}><Prose text={fact} /></li>)}</ul>
+    case "section":
+      return <section className="assistant-detail" data-topic={block.topic}>
+        <h3>{block.title}</h3>{block.subtitle && <p>{block.subtitle}</p>}
+        <ol className="assistant-numbered">{block.facts.map((fact, index) => <li key={index}><Prose text={fact} /></li>)}</ol>
       </section>
-    }
     case "kpi_grid":
       return <dl className="assistant-kpis">{block.items.map((item, index) => <div key={index}>
         <dt>{item.label}</dt><dd>{item.value}{item.detail && <small>{item.detail}</small>}</dd>
@@ -92,7 +88,7 @@ export function ResponseBlock({ block }: { block: Block }) {
       </label>
     case "steps":
       return <section className="assistant-steps"><h3>{block.title}</h3>
-        <ol>{block.items.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ol>
+        <ol className="assistant-numbered">{block.items.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ol>
       </section>
     default:
       return null
