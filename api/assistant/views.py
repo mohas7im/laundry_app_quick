@@ -51,6 +51,7 @@ class Turn(serializers.Serializer):
 class ChatInput(serializers.Serializer):
     question = serializers.CharField(max_length=1500)
     deep = serializers.BooleanField(default=False)
+    structured = serializers.BooleanField(default=False)
     history = Turn(many=True, max_length=12, default=list)
     quick = serializers.ChoiceField(choices=('sales', 'sales_today', 'money', 'attention'), required=False)
 
@@ -71,7 +72,7 @@ class ChatView(OwnerAssistantView):
         scope = Scope(_branch_id(request))
         return BaseResult.ok(answer(request.user, scope, data['question'], scope.coverage(timezone.localtime()),
                                     deep=data['deep'], history=data['history'],
-                                    prefetch=QUICK_TOOLS.get(data.get('quick')))).to_response()
+                                    structured=data['structured'], prefetch=QUICK_TOOLS.get(data.get('quick')))).to_response()
 
 
 class SdpInput(serializers.Serializer):

@@ -141,7 +141,7 @@ class AssistantTests(Base):
         history = [{'role': 'user', 'content': 'I want to record rent.'},
                    {'role': 'assistant', 'content': f'How much per month for {self.dxb.name}, Boss?'}]
         result = self.result(self.client.post(ROOT + f'chat/?branch={self.dxb.pk}', {
-            'question': 'AED 8,000.00 per month', 'history': history,
+            'question': 'AED 8,000.00 per month', 'history': history, 'structured': True,
         }, format='json'))
         self.assertEqual(provider.call_args_list[0].args[2]['messages'][:2], history)
         self.assertIn('You are in chat.', provider.call_args.args[2]['system'])
@@ -163,6 +163,49 @@ class AssistantTests(Base):
         scenarios = re.findall(r'^### \d+\..+\((chat|voice)\)$', SYSTEM, re.MULTILINE)
         self.assertEqual(scenarios.count('chat'), 5)
         self.assertEqual(scenarios.count('voice'), 5)
+
+    @patch('assistant.chat.post_json')
+    def test_structured_shortcut_checks_data_and_keeps_verified_chart(self, provider):
+        blocks = [
+            {'type': 'alert', 'tone': 'summary', 'text': 'Nice one, Boss!'},
+            {'type': 'action_buttons', 'items': ['sales_report']},
+            {'type': 'follow_up_questions', 'items': ['How did we do yesterday?']},
+        ]
+        provider.return_value = {'usage': USAGE, 'content': [{'type': 'text',
+            'text': 'Nice one, Boss!\n---ASSISTANT-BLOCKS---\n' + json.dumps(blocks)}]}
+        result = self.result(self.client.post(ROOT + 'chat/', {
+            'question': 'Sales?', 'quick': 'sales', 'structured': True,
+        }, format='json'))
+        self.assertTrue(result['checked_data'])
+        self.assertEqual(result['answer'], 'Nice one, Boss!')
+        self.assertEqual(result['blocks'], blocks)
+        self.assertEqual(len(result['charts']), 1)
+
+    @patch('assistant.chat.post_json')
+    def test_structured_chat_keeps_small_talk_plain(self, provider):
+        text = 'Good morning, Boss! How are you holding up?'
+        blocks = [{'type': 'alert', 'tone': 'summary', 'text': text}]
+        provider.return_value = {'usage': USAGE, 'content': [{'type': 'text',
+            'text': text + '\n---ASSISTANT-BLOCKS---\n' + json.dumps(blocks)}]}
+        result = self.result(self.client.post(ROOT + 'chat/', {
+            'question': 'Morning!', 'structured': True,
+        }, format='json'))
+        self.assertFalse(result['checked_data'])
+        self.assertEqual(result['blocks'], [])
+        self.assertEqual(result['answer'], text)
+
+    @patch('assistant.chat.post_json')
+    def test_structured_chat_falls_back_on_invalid_actions(self, provider):
+        text = 'Here are the collections to check, Boss.'
+        blocks = [{'type': 'action_buttons', 'items': ['unknown_action']}]
+        provider.return_value = {'usage': USAGE, 'content': [{'type': 'text',
+            'text': text + '\n---ASSISTANT-BLOCKS---\n' + json.dumps(blocks)}]}
+        result = self.result(self.client.post(ROOT + 'chat/', {
+            'question': 'Money due?', 'quick': 'money', 'structured': True,
+        }, format='json'))
+        self.assertTrue(result['checked_data'])
+        self.assertEqual(result['blocks'], [])
+        self.assertEqual(result['answer'], text)
 
     @patch('assistant.chat.post_json')
     def test_quick_sales_includes_verified_chart(self, provider):
