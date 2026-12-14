@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react"
+import { ExternalLink, Sparkles } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
-import { AssistantPage } from "@/features/assistant/assistant-page"
+import { AssistantPage, type AssistantPanel } from "@/features/assistant/assistant-page"
 import { useAuth } from "@/lib/auth/use-auth"
 import { shopDateFormat } from "@/lib/format"
 import { Customers, Money } from "../components/dashboard-customers"
@@ -38,14 +39,23 @@ function TabLinks({ tab }: { tab: Tab }) {
   ))
 }
 
-function OwnerMenu() {
+function OwnerMenu({ assistant, newChat }: {
+  assistant?: (panel: AssistantPanel) => void
+  newChat: () => void
+}) {
   const { user, logout } = useAuth()
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="account" aria-label="Owner menu">
+      <DropdownMenuTrigger className="account" aria-label={assistant ? "Assistant and owner menu" : "Owner menu"}>
         <span className="me">{initials(user?.full_name || user?.email || "Owner")}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
+        {assistant && <>
+          <DropdownMenuItem onClick={newChat}>New chat</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => assistant("chat")}>Chat</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => assistant("facts")}>Facts</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => assistant("ideas")}>Ideas</DropdownMenuItem>
+        </>}
         <DropdownMenuItem render={<Link to="/owner/users" />}>Users &amp; passwords</DropdownMenuItem>
         <DropdownMenuItem render={<Link to="/owner/access" />}>Owner access</DropdownMenuItem>
         <DropdownMenuItem onClick={() => void logout()}>Sign out</DropdownMenuItem>
@@ -59,6 +69,9 @@ export function BossAppPage() {
   const key = hash.slice(1)
   const tab: Tab = Object.hasOwn(tabs, key) ? key as Tab : "home"
   const { data, isLoading, isError, refetch } = useGetOwnerDashboardQuery(undefined, { refetchOnMountOrArgChange: true, skip: tab === "assistant" })
+  const inAssistant = tab === "assistant"
+  const [panel, setPanel] = useState<AssistantPanel>("chat")
+  const [chatKey, setChatKey] = useState(0)
   const [homePeriod, setHomePeriod] = useState<Period>("month")
   const [salesPeriod, setSalesPeriod] = useState<Period>("month")
   useEffect(() => {
@@ -77,16 +90,22 @@ export function BossAppPage() {
     money: ["Money owed", "Payments customers still have to make"],
   }
 
-  return <div className="owner-dashboard">
+  return <div className={inAssistant ? "owner-dashboard assistant-active" : "owner-dashboard"}>
     <header className="bar"><div className="barin">
       <img src="/owner-comfort-logo.png" alt="Comfort+ Your Neighbourhood Laundry" />
-      <Link className="full-software" to="/shop" onClick={() => rememberOwnerWorkspace("full")}>Full software</Link>
-      <OwnerMenu />
+      {inAssistant && <h1 id="owner-title" className="assistant-title"><Sparkles aria-hidden="true" />Assistant</h1>}
+      <Link className="full-software" to="/shop" onClick={() => rememberOwnerWorkspace("full")}>
+        Full software{inAssistant && <ExternalLink aria-hidden="true" />}
+      </Link>
+      <OwnerMenu assistant={inAssistant ? setPanel : undefined} newChat={() => {
+        setChatKey((current) => current + 1)
+        setPanel("chat")
+      }} />
     </div></header>
     <main className="wrap">
       <section className="view on" key={tab} aria-labelledby="owner-title">
-        <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1>{headings[tab][1] && <p>{headings[tab][1]}</p>}</div>
-        {tab === "assistant" && <AssistantPage />}
+        {!inAssistant && <div className="greet"><h1 id="owner-title">{headings[tab][0]}</h1>{headings[tab][1] && <p>{headings[tab][1]}</p>}</div>}
+        {inAssistant && <AssistantPage key={chatKey} panel={panel} open={setPanel} />}
         {tab !== "assistant" && isLoading && <p role="status" className="flex gap-2"><Spinner />Loading dashboard…</p>}
         {tab !== "assistant" && isError && <div className="card" role="alert">Couldn’t refresh the dashboard.{" "}
           <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
