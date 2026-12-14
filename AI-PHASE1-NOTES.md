@@ -34,8 +34,10 @@ Phase 1 brings the owner-only Assistant tab into the Boss app with screen-on Tal
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | Claude chat and deep analysis | Feature unavailable |
-| `ASSISTANT_MODEL` | Standard chat model | `claude-sonnet-5-5` |
-| `ASSISTANT_DEEP_MODEL` | Deep analysis model | `claude-opus-5-5` |
+| `ASSISTANT_MODEL` | Standard chat model | `claude-opus-5-5` |
+| `ASSISTANT_DEEP_MODEL` | Deep analysis model, with Opus fallback if the provider rejects the model | `claude-fable-5-2` |
+| `ASSISTANT_MEMORY_MODEL` | Memory category evaluation | `claude-haiku-5-5` |
+| `ASSISTANT_DATA_SOURCE` | Display label for Assistant reports | `test` |
 | `OPENAI_API_KEY` | WebRTC voice | Feature unavailable |
 | `REALTIME_MODEL` | OpenAI Realtime model | `gpt-realtime` |
 | `ASSISTANT_DAILY_USD` | Shared daily admission budget, Dubai time | 5 |
@@ -45,7 +47,7 @@ Phase 1 brings the owner-only Assistant tab into the Boss app with screen-on Tal
 
 Use the existing Django `MAILERS` SMTP setup for real email. Either cap set to zero disables model admission. A zero voice reserve disables Talk. The defaults leave room for ten full voice reservations within a day before chat or other usage. Unused reserve on sessions with reported usage is available again after the two-minute lease expires. Sessions with no usage report retain the full reserve.
 
-Provider rates were verified on December 13, 2026. Claude Sonnet 5.5 costs USD 2 input and USD 10 output per million tokens. Opus 5.5 costs USD 4 input and USD 20 output. Both accept `output_config.effort` in Messages requests. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), [Anthropic effort](https://platform.claude.com/docs/en/build-with-claude/effort).
+The model defaults, pricing and memory migration are recorded in the [Boss memory decision](docs/decisions/0006-boss-memory.md). Opus 5.5 and Fable 5.2 accept `output_config.effort` and tool use in Messages requests. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), [Anthropic effort](https://platform.claude.com/docs/en/build-with-claude/effort).
 
 Realtime rates are listed in `api/assistant/config.py`. The existing `gpt-realtime` default is scheduled to retire on January 20, 2027. The priced replacements `gpt-realtime-2.1` and `gpt-realtime-2.1-mini` are available through `REALTIME_MODEL`. [OpenAI pricing](https://developers.openai.com/api/docs/pricing), [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations).
 

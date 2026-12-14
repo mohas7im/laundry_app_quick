@@ -16,6 +16,33 @@ class BusinessFact(models.Model):
         ordering: ClassVar[list[str]] = ['key']
 
 
+class BossMemory(models.Model):
+    class Kind(models.TextChoices):
+        STYLE = 'style', 'Style'
+        MOOD = 'mood_pattern', 'Mood pattern'
+        INTEREST = 'interest', 'Interest'
+        NEED = 'need', 'Need'
+        TAUGHT = 'taught', 'Taught'
+        CORRECTION = 'correction', 'Correction'
+        UNDERSTOOD = 'understood', 'Understood'
+        ANSWERED = 'asked_question', 'Answered question'
+        PREFERENCE = 'preference', 'Preference'
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16, choices=Kind)
+    text = models.CharField(max_length=280)
+    fingerprint = models.CharField(max_length=64)
+    topic = models.CharField(max_length=12, blank=True)
+    source_message_date = models.DateTimeField()
+    confidence = models.PositiveSmallIntegerField()
+    active = models.BooleanField(default=True)
+    history = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ('-source_message_date', '-pk')
+        constraints = (models.UniqueConstraint(fields=('owner', 'fingerprint'), name='assistant_owner_memory_uq'),)
+
+
 class IdeaDraft(models.Model):
     class Status(models.TextChoices):
         DRAFT = 'draft', 'Draft'

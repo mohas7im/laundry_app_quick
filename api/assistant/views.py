@@ -13,12 +13,14 @@ from reports.owner_views import _branch_id
 from .budget import VOICE_BUDGET_MESSAGE, record_voice_usage
 from .chat import answer
 from .config import AssistantUnavailable, env_value
+from .memory import memory_summary
 from .models import BusinessFact, IdeaDraft
 from .onboarding import confirm_fact
 from .realtime import start_voice, voice_lease, voice_tool
 from .records import FactSerializer, IdeaSerializer, share_idea
 from .throttles import ChatThrottle, ShareThrottle, ToolThrottle
-from .tools import Scope, run_tool
+from .tools import Metrics, Scope, run_tool
+from .welcome import welcome_for
 
 
 class OwnerAssistantView(APIView):
@@ -52,8 +54,9 @@ class ChatInput(serializers.Serializer):
     question = serializers.CharField(max_length=1500)
     deep = serializers.BooleanField(default=False)
     structured = serializers.BooleanField(default=False)
+    plan_b = serializers.BooleanField(default=False)
     history = Turn(many=True, max_length=12, default=list)
-    quick = serializers.ChoiceField(choices=('sales', 'sales_today', 'money', 'attention'), required=False)
+    quick = serializers.ChoiceField(choices=('sales', 'sales_today', 'money', 'attention', 'overdue', 'unpaid'), required=False)
 
 
 QUICK_TOOLS = {
@@ -61,6 +64,8 @@ QUICK_TOOLS = {
     'sales_today': ('sales_trend', {'period': 'today', 'granularity': 'hour'}),
     'money': ('money_due', {'aging': True}),
     'attention': ('orders_backlog', {}),
+    'overdue': ('find_orders', {'filters': {'overdue': True}}),
+    'unpaid': ('money_due_by_customer', {'aging': True}),
 }
 
 
@@ -70,9 +75,20 @@ class ChatView(OwnerAssistantView):
     def post(self, request):
         data = validated(ChatInput, request)
         scope = Scope(_branch_id(request))
-        return BaseResult.ok(answer(request.user, scope, data['question'], scope.coverage(timezone.localtime()),
-                                    deep=data['deep'], history=data['history'],
-                                    structured=data['structured'], prefetch=QUICK_TOOLS.get(data.get('quick')))).to_response()
+        result = answer(request.user, scope, data['question'], scope.coverage(timezone.localtime()), deep=data['deep'],
+                        history=data['history'], structured=data['structured'], prefetch=QUICK_TOOLS.get(data.get('quick')),
+                        memory=memory_summary(request.user) if data['plan_b'] else None)
+        if data['plan_b']:
+            result['data_source'] = 'live' if env_value('ASSISTANT_DATA_SOURCE', 'test').lower() == 'live' else 'test'
+        return BaseResult.ok(result).to_response()
+
+
+class WelcomeView(OwnerAssistantView):
+    permission_classes = (IsOwner,)
+
+    def get(self, request):
+        metrics = Metrics(Scope(_branch_id(request)), timezone.localtime())
+        return BaseResult.ok(welcome_for(request.user, metrics)).to_response()
 
 
 class SdpInput(serializers.Serializer):

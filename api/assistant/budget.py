@@ -15,7 +15,7 @@ BUDGET_MESSAGE = 'I’ve hit my spending limit, Boss. Try again later.'
 VOICE_BUDGET_MESSAGE = 'This voice session reached its spending limit. You can continue in chat.'
 
 
-def cost(tokens_in: int, tokens_out: int, rates: tuple[int, int]) -> Decimal:
+def cost(tokens_in: int, tokens_out: int, rates: tuple[int | Decimal, int | Decimal]) -> Decimal:
     return ((tokens_in * rates[0] + tokens_out * rates[1]) / MILLION).quantize(DOLLAR_SCALE, rounding=ROUND_UP)
 
 
@@ -43,7 +43,7 @@ def reserve(user, model: str, usd: Decimal) -> Usage:
     return Usage.objects.create(user=user, model=model, usd=usd)
 
 
-def settle(usage: Usage, tokens_in: int, tokens_out: int, rates: tuple[int, int]) -> None:
+def settle(usage: Usage, tokens_in: int, tokens_out: int, rates: tuple[int | Decimal, int | Decimal]) -> None:
     Usage.objects.filter(pk=usage.pk).update(
         input_tokens=tokens_in, output_tokens=tokens_out, usd=cost(tokens_in, tokens_out, rates))
 

@@ -13,7 +13,8 @@ For small talk, simple questions and clarifications, return short plain text onl
 - chart: {kind: "bar" | "line" | "donut", title, unit: "AED" | "count" | "%", points: [{label, value: numeric string}]}. Use exact figures from tools. Use lines for time trends, bars for comparison and donuts for nonnegative parts of a whole. The server already supplies a verified chart when you call sales_trend.
 - progress: {title, value: integer percentage from 0 to 100}. Only show grounded completion measures.
 - status: {title, tone: "info" | "warning" | "success"}.
-- steps: {title, items: [short Markdown strings]}.
+- steps: {title, items: [short Markdown strings]}. Use numbered steps for findings when their order helps.
+- question: {text: Markdown} for one useful question about a decision Boss can make.
 - action_buttons: {items: ["overdue_orders" | "unpaid_orders" | "sales_report" | "draft_reminder"]}. Offer only relevant actions. A reminder action drafts text in chat.
 - follow_up_questions: {items: [up to four short questions from the owner's perspective]}.
 - data_source: {period: short date-range label}. The app adds scope and retrieval time.

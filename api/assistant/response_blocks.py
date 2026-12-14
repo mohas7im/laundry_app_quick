@@ -126,10 +126,10 @@ BLOCK_TYPES = {
     'text': Prose, 'markdown': Prose, 'heading': Heading, 'section': Section, 'kpi_grid': MetricGrid,
     'table': Table, 'chart': Chart, 'alert': Alert, 'recommendation': Prose, 'steps': Steps,
     'status': Status, 'progress': Progress, 'action_buttons': Actions, 'follow_up_questions': FollowUps,
-    'data_source': Source,
+    'data_source': Source, 'question': Prose,
 }
 CONTENT_TYPES = {'text', 'heading', 'markdown', 'section', 'kpi_grid', 'table', 'chart', 'alert',
-                 'recommendation', 'steps', 'status', 'progress'}
+                 'recommendation', 'steps', 'status', 'progress', 'question'}
 
 
 def parse_response(raw: str) -> tuple[str, list[dict]]:

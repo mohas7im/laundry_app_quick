@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -31,6 +31,10 @@ def payment_row(payment: Payment) -> dict:
             'received_by': payment.received_by.full_name, 'at': payment.created_at.isoformat(), 'reason': payment.reason}
 
 
+def overdue_filter(now: datetime) -> Q:
+    return Q(status=Order.Status.RECEIVED, ready_by__lt=now)
+
+
 def find_orders(metrics: Metrics, filters: dict | None = None, page_number: int = 1) -> dict:
     filters = filters or {}
     orders = metrics.all_orders.select_related('customer', 'branch')
@@ -56,7 +60,7 @@ def find_orders(metrics: Metrics, filters: dict | None = None, page_number: int 
     if last:
         orders = orders.filter(created_at__lt=day_bounds(last)[1])
     if 'overdue' in filters:
-        overdue = Q(status=Order.Status.RECEIVED, ready_by__lt=metrics.now)
+        overdue = overdue_filter(metrics.now)
         orders = orders.filter(overdue if filters['overdue'] else ~overdue)
     return page(orders.order_by('-created_at', '-pk'), page_number, order_row)
 

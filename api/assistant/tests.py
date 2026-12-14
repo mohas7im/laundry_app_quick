@@ -94,6 +94,46 @@ class AssistantTests(Base):
         self.assertEqual(data['staff_activity']['marked_ready'], 1)
         self.assertEqual(ToolAudit.objects.filter(user=self.owner, scope=str(self.dxb.pk), outcome='ok').count(), 7)
 
+    def test_welcome_uses_scoped_snapshot_and_recent_owner_topics(self):
+        overdue = self.order('Synthetic-late', self.dxb, '435.00', '0.00')
+        Order.objects.filter(pk=overdue.pk).update(status=Order.Status.RECEIVED, ready_by=NOW - timedelta(hours=1))
+        self.order('Synthetic-outside', self.shj, '999.00', '0.00')
+        previous = self.order('Synthetic-previous', self.dxb, '600.00', '600.00')
+        Order.objects.filter(pk=previous.pk).update(created_at=at(12, 2, 7))
+        scope = str(self.dxb.pk)
+        self.tool('sales_summary', {'period': 'week'}, f'?branch={scope}')
+        self.tool('money_due', query=f'?branch={self.shj.pk}')
+        ToolAudit.objects.update(created_at=NOW - timedelta(minutes=1))
+
+        response = self.client.get(ROOT + f'welcome/?branch={scope}')
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        result = self.result(response)
+        cards = result['suggestions']
+        self.assertEqual(len(cards), 4)
+        self.assertEqual(cards[0]['topic'], 'sales')
+        self.assertEqual(cards[0]['detail'], 'Behind last week')
+        self.assertIn('Picking up on sales', result['small_talk'])
+        details = {entry['topic']: entry['detail'] for entry in cards}
+        self.assertEqual(details['money'], 'AED 435.00')
+        self.assertEqual(details['orders'], '1 late')
+        self.assertNotIn('999.00', json.dumps(result))
+        self.assertNotIn(self.customer.phone, json.dumps(result))
+
+    def test_welcome_varies_by_visit_date_and_handles_empty_scope(self):
+        path = ROOT + f'welcome/?branch={self.shj.pk}'
+        first = self.result(self.client.get(path))
+        topics = [item['topic'] for item in first['suggestions']]
+        self.assertCountEqual(topics, ['money', 'orders', 'sales', 'customers'])
+        self.assertIn('No sales in either period', [item['detail'] for item in first['suggestions']])
+        tomorrow = (timezone.localtime(NOW) + timedelta(days=1)).replace(hour=19)
+        with patch('django.utils.timezone.now', return_value=tomorrow):
+            second = self.result(self.client.get(path))
+        self.assertEqual(second['greeting'], 'Good evening, Boss.')
+        self.assertNotEqual(topics, [item['topic'] for item in second['suggestions']])
+        sales_prompt = lambda result: next(item['prompt'] for item in result['suggestions'] if item['topic'] == 'sales')
+        self.assertNotEqual(sales_prompt(first), sales_prompt(second))
+        self.result(self.client.get(ROOT + 'welcome/?branch=missing'), 400)
+
     def test_unknown_tool_and_injected_scope_are_rejected(self):
         self.result(self.tool('customer_export'), 400)
         self.result(self.tool('sales_summary', {'period': 'month', 'branch': str(self.shj.pk)}), 400)
@@ -110,6 +150,7 @@ class AssistantTests(Base):
             with self.subTest(tool=name):
                 self.result(self.tool(name), 403)
         self.assertFalse(ToolAudit.objects.exists())
+        self.result(self.client.get(ROOT + 'welcome/'), 403)
         self.result(self.client.get(ROOT + 'facts/'), 403)
         self.result(self.client.patch(ROOT + 'facts/1/', {}, format='json'), 403)
 

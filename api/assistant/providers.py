@@ -1,8 +1,12 @@
 import json
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .config import AssistantUnavailable, env_value
+
+
+class ModelRejected(AssistantUnavailable):
+    """The provider rejected a model, its parameters, or access to it."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -28,6 +32,9 @@ def post(url: str, headers: dict, body: bytes, timeout: float) -> bytes:
             content = response.read(MAX_RESPONSE_BYTES + 1)
         if len(content) <= MAX_RESPONSE_BYTES:
             return content
+    except HTTPError as exc:
+        if exc.code in (400, 403, 404):
+            raise ModelRejected() from exc
     except (URLError, OSError, ValueError):
         pass
     raise AssistantUnavailable()
