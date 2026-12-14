@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { ChartNoAxesColumnIncreasing, ChevronRight, ClipboardCheck, Package, Send, Sparkles, UsersRound } from "lucide-react"
+import { ChartNoAxesColumnIncreasing, ChevronRight, ClipboardCheck, Database, Package, Send, Sparkles, TriangleAlert, Truck, UsersRound } from "lucide-react"
 import { isAxiosError } from "axios"
 import { Link } from "react-router"
 
@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { getApiErrorMessage } from "@/lib/api/errors"
 import { assistantApi, type Answer, type FactProposal, type Quick } from "./api"
 import { FactConfirmation, Facts, Ideas } from "./records"
-import { SalesChart, Source } from "./sales-chart"
+import { AnswerCard, UserMessage } from "./answer-card"
 import "./assistant.css"
 
 export type AssistantPanel = "chat" | "facts" | "ideas"
@@ -40,51 +40,64 @@ function Welcome({ prefill, showSales }: { prefill: () => void; showSales: () =>
   </div>
 }
 
-function RobotAvatar() {
-  return <img className="assistant-robot-avatar" src="/assistant-robot.svg" width="32" height="32" alt="Assistant" />
-}
+const shortcuts = [
+  { label: "Sales summary", Icon: ChartNoAxesColumnIncreasing, question: "How are sales doing this week?", quick: "sales" },
+  { label: "Money due", Icon: Database, question: "How much money is due, and what should I chase first?", quick: "money" },
+  { label: "What needs attention", Icon: TriangleAlert, question: "What needs attention in production, collections and customer activity?", quick: "attention" },
+  { label: "Today’s pickups", Icon: Truck, question: "What’s ready for customers to pick up today? Do we know which pickups are scheduled?" },
+] satisfies { label: string; Icon: typeof Truck; question: string; quick?: Quick }[]
+
+type Message = { question: string; sent: string }
 
 export function AssistantPage({ panel, open }: { panel: AssistantPanel; open: (panel: AssistantPanel) => void }) {
   const [question, setQuestion] = useState("")
-  const [turns, setTurns] = useState<{ question: string; result: Answer }[]>([])
-  const [pending, setPending] = useState("")
+  const [turns, setTurns] = useState<(Message & { result: Answer })[]>([])
+  const [pending, setPending] = useState<Message>()
   const [error, setError] = useState("")
   const [facts, setFacts] = useState<FactProposal[]>([])
   const [proposal, setProposal] = useState("")
   const input = useRef<HTMLInputElement>(null)
   const thread = useRef<HTMLDivElement>(null)
-  const inFlight = useRef(false)
+  const request = useRef<AbortController | null>(null)
   const started = !!(turns.length || pending || error)
+
+  useEffect(() => () => request.current?.abort(), [])
 
   useEffect(() => {
     const list = thread.current
-    if (list) list.scrollTop = list.scrollHeight
-  }, [turns, pending, error, facts, panel])
+    const latest = Array.from(list?.querySelectorAll(".assistant-turn") ?? []).at(-1)
+    if (list && latest) list.scrollTop += latest.getBoundingClientRect().top - list.getBoundingClientRect().top - 2
+    if (list && error) list.scrollTop = list.scrollHeight
+  }, [turns, pending, error, panel])
 
   async function send(prompt: string, quick?: Quick) {
     const message = prompt.trim()
-    if (!message || inFlight.current) return
-    inFlight.current = true
+    if (!message || request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    const userMessage = { question: message, sent: new Date().toISOString() }
     setQuestion("")
     setError("")
-    setPending(message)
+    setPending(userMessage)
     try {
       const history = turns.slice(-6).flatMap((turn) => [
         { role: "user" as const, content: turn.question },
         { role: "assistant" as const, content: turn.result.answer.slice(0, 1500) },
       ])
-      const result = await assistantApi.chat(message, history, quick)
+      const result = await assistantApi.chat(message, history, quick, controller.signal)
+      if (controller.signal.aborted) return
       const proposals = result.fact_proposals ?? []
       setFacts((current) => [...current.filter(({ key }) => !proposals.some((fact) => fact.key === key)), ...proposals])
-      setTurns((current) => [...current, { question: message, result }])
+      setTurns((current) => [...current, { ...userMessage, result }])
     } catch (reason) {
+      if (controller.signal.aborted) return
       const fallback = "I couldn’t answer that, Boss. Give it another try in a moment."
       const status = isAxiosError(reason) ? reason.response?.status : undefined
       setError(status === 429 || status === 503 ? getApiErrorMessage(reason, fallback) : fallback)
       setQuestion(message)
     } finally {
-      inFlight.current = false
-      setPending("")
+      request.current = null
+      if (!controller.signal.aborted) setPending(undefined)
     }
   }
 
@@ -96,38 +109,34 @@ export function AssistantPage({ panel, open }: { panel: AssistantPanel; open: (p
   return <div className="assistant">
     {panel === "facts" && <Facts />}
     {panel === "ideas" && <Ideas proposed={proposal} />}
-    {panel === "chat" && <section className="assistant-chat" aria-label="Chat">
-      {started ? <div className="assistant-thread" ref={thread} tabIndex={0} role="log" aria-label="Conversation">
-        {turns.map(({ question: prompt, result }, index) => <div className="assistant-turn" key={index}>
-          <p className="assistant-user-bubble">{prompt}</p>
-          <div className="assistant-answer">
-            <RobotAvatar />
-            <article className="assistant-bubble">
-              <p className="assistant-reply">{result.answer}</p>
-              <Source {...result} />
-              {result.charts.map((series, chartIndex) => <SalesChart key={chartIndex} chart={series}
-                showSource={series.as_of !== result.as_of || series.coverage.join() !== result.coverage.join()} />)}
-              <Button variant="outline" size="sm" onClick={() => { setProposal(result.answer.slice(0, 3000)); open("ideas") }}>
-                Use in an idea
-              </Button>
-            </article>
-          </div>
-        </div>)}
-        {facts.map((fact) => <FactConfirmation key={fact.confirmation} fact={fact}
-          onDismiss={() => setFacts((current) => current.filter((entry) => entry.confirmation !== fact.confirmation))} />)}
-        {pending && <div className="assistant-turn">
-          <p className="assistant-user-bubble">{pending}</p>
-          <div className="assistant-answer"><RobotAvatar /><p className="assistant-bubble assistant-typing" role="status">Thinking<span>…</span></p></div>
-        </div>}
-        {error && <p className="assistant-bubble" role="alert">{error}</p>}
-      </div> : <Welcome prefill={() => {
-        setQuestion("Find an order status for…")
+    {panel === "chat" && <section className={started ? "assistant-chat assistant-conversation" : "assistant-chat"} aria-label="Chat">
+      {started ? <>
+        <div className="assistant-shortcuts" role="group" aria-label="Quick questions">
+          {shortcuts.map(({ label, Icon, question, quick }) => <Button key={label} variant="outline" size="sm"
+            disabled={!!pending} onClick={() => void send(question, quick)}><Icon aria-hidden="true" />{label}</Button>)}
+        </div>
+        <div className="assistant-thread" ref={thread} tabIndex={0} role="log" aria-label="Conversation">
+          {turns.map((turn, index) => <div className="assistant-turn" key={index}>
+            <UserMessage {...turn} />
+            <AnswerCard result={turn.result} send={(prompt) => void send(prompt)} busy={!!pending}
+              useInIdea={() => { setProposal(turn.result.answer.slice(0, 3000)); open("ideas") }} />
+          </div>)}
+          {facts.map((fact) => <FactConfirmation key={fact.confirmation} fact={fact}
+            onDismiss={() => setFacts((current) => current.filter((entry) => entry.confirmation !== fact.confirmation))} />)}
+          {pending && <div className="assistant-turn">
+            <UserMessage {...pending} />
+            <p className="assistant-plain assistant-typing" role="status">Thinking<span>…</span></p>
+          </div>}
+          {error && <p className="assistant-bubble" role="alert">{error}</p>}
+        </div>
+      </> : <Welcome prefill={() => {
+        setQuestion("What's the status of order ")
         input.current?.focus()
       }} showSales={() => void send(salesPrompt, "sales_today")} />}
       <form className="assistant-form" onSubmit={submit}>
         <span className="assistant-input-icon"><Sparkles aria-hidden="true" /></span>
         <input id="assistant-question" ref={input} type="text" aria-label="Ask a question"
-          placeholder="Ask a question..." value={question} maxLength={1500} readOnly={!!pending}
+          placeholder={started ? "Ask a follow-up…" : "Ask a question…"} value={question} maxLength={1500} readOnly={!!pending}
           onChange={(event) => setQuestion(event.target.value)} />
         <Button className="assistant-send" type="submit" size="icon" aria-label="Send question" disabled={!!pending || !question.trim()}>
           <Send aria-hidden="true" />

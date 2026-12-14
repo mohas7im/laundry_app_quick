@@ -1,12 +1,13 @@
 import { ENDPOINTS } from "@/lib/api/endpoints"
 import { http, type Page } from "@/lib/api/http"
+import type { Block } from "./blocks"
 
 const path = ENDPOINTS.owner.assistant
 export type Coverage = { coverage: string[]; as_of: string; coverage_note?: string }
 export type Point = { date: string; sales: string }
 export type Chart = Coverage & { data: { period: string; granularity: string; points: Point[] } }
 export type FactProposal = { key: string; label: string; value: string; confirmation: string }
-export type Answer = Coverage & { answer: string; charts: Chart[]; fact_proposals: FactProposal[] }
+export type Answer = Coverage & { answer: string; charts: Chart[]; fact_proposals: FactProposal[]; blocks?: Block[]; checked_data?: boolean }
 export type Quick = "sales" | "sales_today" | "money" | "attention"
 export type FactInput = { key: string; value: string; source: string; effective_date: string }
 export type Fact = FactInput & { id: number; history: (FactInput & { recorded_until: string })[] }
@@ -31,8 +32,8 @@ export type VoiceUsage = {
 }
 
 export const assistantApi = {
-  chat: (question: string, history: { role: "user" | "assistant"; content: string }[], quick?: Quick) =>
-    http.post<Answer>(path + "chat/", { question, history, quick }, { timeout: 48_000 }),
+  chat: (question: string, history: { role: "user" | "assistant"; content: string }[], quick?: Quick, signal?: AbortSignal) =>
+    http.post<Answer>(path + "chat/", { question, history, quick, structured: true }, { timeout: 48_000, signal }),
   voice: (sdp: string, signal: AbortSignal) =>
     http.post<Voice>(path + "voice/", { sdp }, { signal, timeout: 22_000 }),
   tool: (lease: string, name: string, args: Record<string, unknown>, signal: AbortSignal) =>

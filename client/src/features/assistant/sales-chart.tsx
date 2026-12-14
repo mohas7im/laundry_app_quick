@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Database } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 import { Button } from "@/components/ui/button"
@@ -9,10 +10,10 @@ const stamp = shopDateFormat({ day: "numeric", month: "short", hour: "numeric", 
 const day = shopDateFormat({ day: "numeric", month: "short" })
 const hour = shopDateFormat({ hour: "numeric", minute: "2-digit" })
 
-export function Source({ coverage, as_of, coverage_note }: Coverage) {
+export function Source({ coverage, as_of, coverage_note, period }: Coverage & { period?: string }) {
   return (
     <p className="assistant-source">
-      {coverage_note && `${coverage_note} · `}{coverage.join(", ") || "No branches recorded"} · As of {stamp.format(new Date(as_of))}
+      <Database aria-hidden="true" />{period && `${period} · `}{coverage_note && `${coverage_note} · `}{coverage.join(", ") || "No branches recorded"} · As of {stamp.format(new Date(as_of))}
     </p>
   )
 }
