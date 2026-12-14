@@ -13,8 +13,9 @@ from reports.owner_views import _branch_id
 from .budget import VOICE_BUDGET_MESSAGE, record_voice_usage
 from .chat import answer
 from .config import AssistantUnavailable, env_value
+from .conversations import context_for, conversations_for, save_turn
 from .memory import memory_summary
-from .models import BusinessFact, IdeaDraft
+from .models import BusinessFact, Conversation, IdeaDraft
 from .onboarding import confirm_fact
 from .realtime import start_voice, voice_lease, voice_tool
 from .records import FactSerializer, IdeaSerializer, share_idea
@@ -56,6 +57,7 @@ class ChatInput(serializers.Serializer):
     structured = serializers.BooleanField(default=False)
     plan_b = serializers.BooleanField(default=False)
     history = Turn(many=True, max_length=12, default=list)
+    conversation_id = serializers.UUIDField(required=False, allow_null=True)
     quick = serializers.ChoiceField(choices=('sales', 'sales_today', 'money', 'attention', 'overdue', 'unpaid'), required=False)
 
 
@@ -75,11 +77,20 @@ class ChatView(OwnerAssistantView):
     def post(self, request):
         data = validated(ChatInput, request)
         scope = Scope(_branch_id(request))
-        result = answer(request.user, scope, data['question'], scope.coverage(timezone.localtime()), deep=data['deep'],
-                        history=data['history'], structured=data['structured'], prefetch=QUICK_TOOLS.get(data.get('quick')),
+        sent = timezone.localtime()
+        conversation = None
+        if data.get('conversation_id') is not None:
+            conversation = get_object_or_404(conversations_for(request.user, scope.branch_id), pk=data['conversation_id'])
+        history = context_for(conversation) if 'conversation_id' in data else data['history']
+        result = answer(request.user, scope, data['question'], scope.coverage(sent), deep=data['deep'],
+                        history=history, structured=data['structured'], prefetch=QUICK_TOOLS.get(data.get('quick')),
                         memory=memory_summary(request.user) if data['plan_b'] else None)
         if data['plan_b']:
             result['data_source'] = 'live' if env_value('ASSISTANT_DATA_SOURCE', 'test').lower() == 'live' else 'test'
+        if 'conversation_id' in data:
+            result['conversation_id'] = str(save_turn(
+                request.user, scope.branch_id, conversation, data['question'], sent, result,
+            ))
         return BaseResult.ok(result).to_response()
 
 
@@ -154,6 +165,26 @@ class VoiceUsageView(OwnerAssistantView):
 
 class RecordPage(Pagination):
     always_paginate = True
+
+
+class ConversationSummary(serializers.ModelSerializer):
+    class Meta:
+        model = Conversation
+        fields = ('id', 'title', 'updated_at')
+
+
+class ConversationListView(OwnerAssistantView):
+    def get(self, request):
+        pager = RecordPage()
+        rows = pager.paginate_queryset(conversations_for(request.user, _branch_id(request)), request)
+        return BaseResult.ok(pager.get_paginated_response(ConversationSummary(rows, many=True).data).data).to_response()
+
+
+class ConversationView(OwnerAssistantView):
+    def get(self, request, pk):
+        conversation = get_object_or_404(conversations_for(request.user, _branch_id(request)), pk=pk)
+        turns = list(conversation.turns.values('question', 'sent', 'result'))
+        return BaseResult.ok({'id': str(conversation.pk), 'turns': turns}).to_response()
 
 
 class RecordsView(OwnerAssistantView):

@@ -68,7 +68,7 @@ export function ResponseBlock({ block }: { block: Block }) {
       </section>
     case "kpi_grid":
       return <dl className="assistant-kpis">{block.items.map((item, index) => <div key={index}>
-        <dt>{item.label}</dt><dd>{item.value}{item.detail && <small>{item.detail}</small>}</dd>
+        <dt>{item.label}</dt><dd><span>{item.value}</span>{item.detail && <small>{item.detail}</small>}</dd>
       </div>)}</dl>
     case "table":
       return <div className="assistant-table-scroll" role="region" aria-label={block.title} tabIndex={0}><Table>

@@ -12,6 +12,8 @@ export type Answer = Coverage & {
   answer: string; charts: Chart[]; fact_proposals: FactProposal[]; blocks?: Block[]; checked_data?: boolean
   mood?: Mood; data_source?: "live" | "test"; memory_pending?: boolean
 }
+export type ChatTurn = { question: string; sent: string; result: Answer }
+export type Conversation = { id: string; title: string; updated_at: string }
 export type Memory = { id: number; kind: string; text: string; source_message_date: string; active: boolean }
 export type Suggestion = {
   topic: "money" | "orders" | "sales" | "customers"
@@ -45,8 +47,12 @@ export type VoiceUsage = {
 
 export const assistantApi = {
   welcome: (signal: AbortSignal) => http.get<WelcomeData>(path + "welcome/", { signal }),
-  chat: (question: string, history: { role: "user" | "assistant"; content: string }[], quick?: Quick, signal?: AbortSignal) =>
-    http.post<Answer>(path + "chat/", { question, history, quick, structured: true, plan_b: true,
+  conversations: (page: number, signal: AbortSignal) =>
+    http.get<Page<Conversation>>(path + "conversations/", { params: { page_number: page, page_size: 20 }, signal }),
+  conversation: (id: string, signal: AbortSignal) =>
+    http.get<{ id: string; turns: ChatTurn[] }>(path + "conversations/" + id + "/", { signal }),
+  chat: (question: string, conversation_id: string | null, quick?: Quick, signal?: AbortSignal) =>
+    http.post<Answer & { conversation_id: string }>(path + "chat/", { question, conversation_id, quick, structured: true, plan_b: true,
       deep: /\b(strategy|deep analysis|business plan|growth plan|expansion plan|strategic plan)\b/i.test(question) }, { timeout: 48_000, signal }),
   voice: (sdp: string, signal: AbortSignal) =>
     http.post<Voice>(path + "voice/", { sdp }, { signal, timeout: 22_000 }),

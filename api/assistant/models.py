@@ -105,3 +105,25 @@ class RequestWindow(models.Model):
 
     class Meta:
         constraints = (models.UniqueConstraint(fields=('user', 'scope'), name='assistant_request_window_uq'),)
+
+
+class Conversation(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    branch = models.ForeignKey('branches.Branch', null=True, on_delete=models.CASCADE)
+    title = models.CharField(max_length=160)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('-updated_at', '-pk')
+        indexes = (models.Index(fields=('owner', 'branch', '-updated_at'), name='assistant_chat_history_idx'),)
+
+
+class ConversationTurn(models.Model):
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='turns')
+    question = models.CharField(max_length=1500)
+    sent = models.DateTimeField()
+    result = models.JSONField()
+
+    class Meta:
+        ordering = ('pk',)

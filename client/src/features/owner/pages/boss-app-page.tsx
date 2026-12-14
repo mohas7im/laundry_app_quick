@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { AssistantPage, type AssistantPanel } from "@/features/assistant/assistant-page"
+import { useAssistantViewport } from "@/features/assistant/use-assistant-viewport"
 import { useAuth } from "@/lib/auth/use-auth"
 import { shopDateFormat } from "@/lib/format"
 import { Customers, Money } from "../components/dashboard-customers"
@@ -71,6 +72,7 @@ export function BossAppPage() {
   const tab: Tab = Object.hasOwn(tabs, key) ? key as Tab : "home"
   const { data, isLoading, isError, refetch } = useGetOwnerDashboardQuery(undefined, { refetchOnMountOrArgChange: true, skip: tab === "assistant" })
   const inAssistant = tab === "assistant"
+  const shell = useAssistantViewport(inAssistant)
   const [panel, setPanel] = useState<AssistantPanel>("chat")
   const [chatKey, setChatKey] = useState(0)
   const [homePeriod, setHomePeriod] = useState<Period>("month")
@@ -96,7 +98,7 @@ export function BossAppPage() {
     setPanel("chat")
   }
 
-  return <div className={inAssistant ? "owner-dashboard assistant-active" : "owner-dashboard"}>
+  return <div ref={shell} className={inAssistant ? "owner-dashboard assistant-active" : "owner-dashboard"}>
     {!inAssistant && <header className="bar"><div className="barin">
       <img src="/owner-comfort-logo.png" alt="Comfort+ Your Neighbourhood Laundry" />
       <Link className="full-software" to="/shop" onClick={() => rememberOwnerWorkspace("full")}>

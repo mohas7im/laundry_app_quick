@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { ArrowUp, ChevronLeft, SquarePen } from "lucide-react"
 import { isAxiosError } from "axios"
 
 import { Button } from "@/components/ui/button"
 import { shopDateFormat } from "@/lib/format"
 import { getApiErrorMessage } from "@/lib/api/errors"
-import { assistantApi, type Answer, type FactProposal, type Quick, type WelcomeData } from "./api"
+import { assistantApi, type ChatTurn, type FactProposal, type Quick, type WelcomeData } from "./api"
 import { FactConfirmation, Facts, Ideas } from "./records"
 import { AnswerCard, UserMessage } from "./answer-card"
+import { History } from "./history"
 import { MemoryPanel } from "./memory"
 import { Robot, RobotAvatar } from "./robot"
 import { Welcome } from "./welcome"
@@ -29,7 +30,8 @@ export function AssistantPage({ panel, open, menu, newChat }: {
   panel: AssistantPanel; open: (panel: AssistantPanel) => void; menu: ReactNode; newChat: () => void
 }) {
   const [question, setQuestion] = useState("")
-  const [turns, setTurns] = useState<(Message & { result: Answer })[]>([])
+  const [turns, setTurns] = useState<ChatTurn[]>([])
+  const [conversationId, setConversationId] = useState<string | null>(null)
   const [pending, setPending] = useState<Message>()
   const [error, setError] = useState("")
   const [facts, setFacts] = useState<FactProposal[]>([])
@@ -61,6 +63,19 @@ export function AssistantPage({ panel, open, menu, newChat }: {
     return () => controller.abort()
   }, [attempt])
 
+  useLayoutEffect(() => {
+    if (started && panel === "chat") window.scrollTo(0, 0)
+  }, [started, panel])
+
+  const reopen = useCallback((id: string, savedTurns: ChatTurn[]) => {
+    setConversationId(id)
+    setTurns(savedTurns)
+    setFacts([])
+    setQuestion("")
+    setError("")
+    setAway(false)
+  }, [])
+
   useEffect(() => {
     const list = thread.current
     const latest = Array.from(list?.querySelectorAll(".assistant-turn") ?? []).at(-1)
@@ -81,12 +96,9 @@ export function AssistantPage({ panel, open, menu, newChat }: {
     setError("")
     setPending(userMessage)
     try {
-      const history = turns.slice(-6).flatMap((turn) => [
-        { role: "user" as const, content: turn.question },
-        { role: "assistant" as const, content: turn.result.answer.slice(0, 1500) },
-      ])
-      const result = await assistantApi.chat(message, history, quick, controller.signal)
+      const result = await assistantApi.chat(message, conversationId, quick, controller.signal)
       if (controller.signal.aborted) return
+      setConversationId(result.conversation_id)
       const proposals = result.fact_proposals ?? []
       setFacts((current) => [...current.filter(({ key }) => !proposals.some((fact) => fact.key === key)), ...proposals])
       setTurns((current) => [...current, { ...userMessage, result }])
@@ -107,6 +119,13 @@ export function AssistantPage({ panel, open, menu, newChat }: {
     void send(question)
   }
 
+  const chatActions = <>
+    {started || away ? <Button className="assistant-new" type="button" variant="outline" size="icon"
+      aria-label="New chat" title="New chat" onClick={newChat}><SquarePen /></Button> : null}
+    <History onSelect={reopen} disabled={!!pending} />
+    {menu}
+  </>
+
   return <div className="assistant">
     {panel !== "chat" && <header className="assistant-brand">
       <Button type="button" variant="ghost" onClick={() => open("chat")}><ChevronLeft />Back to chat</Button>{menu}
@@ -123,8 +142,7 @@ export function AssistantPage({ panel, open, menu, newChat }: {
             <h1 id="owner-title">Comfort Assistant</h1>
             <p><span className="assistant-online" /> <strong>Online</strong> · {branch}</p>
           </div>
-          <Button className="assistant-new" type="button" variant="outline" size="icon" aria-label="New chat" onClick={newChat}><SquarePen /></Button>
-          {menu}
+          {chatActions}
         </header>
         <div className="assistant-shortcuts" role="group" aria-label="Quick questions">
           {shortcuts.map(({ label, question, quick }) => <Button key={label} variant="outline"
@@ -149,7 +167,7 @@ export function AssistantPage({ panel, open, menu, newChat }: {
           {error && <p className="assistant-bubble" role="alert">{error}</p>}
         </div>
       </> : <>
-        <header className="assistant-brand"><div><strong>Comfort</strong><span>Assistant</span></div>{menu}</header>
+        <header className="assistant-brand"><div><strong>Comfort</strong><span>Assistant</span></div><div className="assistant-brand-actions">{chatActions}</div></header>
         <Welcome reading={reading} gaze={gaze} mood={last?.mood} data={data} failed={welcomeFailed}
           retry={() => { setWelcomeFailed(false); setAttempt((current) => current + 1) }}
           resumed={away ? () => setAway(false) : undefined} send={(prompt) => void send(prompt)} />
