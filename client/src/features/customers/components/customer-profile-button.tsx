@@ -9,7 +9,7 @@ const CustomerProfileDialog = lazy(() => import("./customer-profile-dialog"))
 export type CustomerProfileProps = {
   customerId: string
   name: string
-  /** Something was paid or edited in the window: refresh the page behind it. */
+  /** Something was paid or edited in the window: refresh the page behind it (called on closing). */
   onChanged?: () => void
   /** Opened while an order is being taken: links open in a new tab, so the order is not lost. */
   duringOrder?: boolean

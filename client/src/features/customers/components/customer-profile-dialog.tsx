@@ -47,10 +47,17 @@ export default function CustomerProfileDialog({
   const profile = useRecords(load, null as Profile | null)
   const [settling, setSettling] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [dirty, setDirty] = useState(false)
 
   function changed() {
     void profile.reload()
-    onChanged?.()
+    setDirty(true)
+  }
+
+  /** The page behind is refreshed on closing: a refreshed table can go back to its first page and drop this window. */
+  function close() {
+    onClose()
+    if (dirty) onChanged?.()
   }
 
   const data = profile.data
@@ -58,7 +65,7 @@ export default function CustomerProfileDialog({
   const unpaid = data?.orders.filter((o) => o.status !== "cancelled" && Number(o.balance) > 0) ?? []
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="flex h-[92svh] flex-col gap-3 overflow-hidden sm:h-[85svh] sm:max-w-4xl">
         <DialogHeader className="pr-10">
           <DialogTitle className="flex flex-wrap items-center gap-2 text-xl">

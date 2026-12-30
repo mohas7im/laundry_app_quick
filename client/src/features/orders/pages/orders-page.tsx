@@ -45,6 +45,7 @@ export function OrdersPage() {
   const [search, setSearch] = useState<OrderSearch>(defaultSearch)
   const fetchOrders = useCallback(() => getOrders(search), [search])
   const orders = useRecords(fetchOrders, [] as OrderSearchRow[])
+  const { reload: reloadOrders } = orders
 
   const set = (key: keyof OrderSearch, value: string | undefined) => setForm((f) => ({ ...f, [key]: value || undefined }))
 
@@ -92,7 +93,11 @@ export function OrdersPage() {
               <span>{row.original.customer_name}</span>
               <span className="text-xs text-muted-foreground tabular-nums">{row.original.customer_phone}</span>
             </div>
-            <CustomerProfileButton customerId={row.original.customer} name={row.original.customer_name} />
+            <CustomerProfileButton
+              customerId={row.original.customer}
+              name={row.original.customer_name}
+              onChanged={reloadOrders}
+            />
           </div>
         ),
       },
@@ -178,7 +183,7 @@ export function OrdersPage() {
         ),
       },
     ],
-    [navigate, can],
+    [navigate, can, reloadOrders],
   )
 
   return (

@@ -145,7 +145,7 @@ export function CollectionPage() {
                           {allChosen ? "Clear" : `Select all ${group.orders.length}`}
                         </Button>
                       )}
-                      <CustomerProfileButton customerId={group.id} name={group.name} />
+                      <CustomerProfileButton customerId={group.id} name={group.name} onChanged={ready.reload} />
                     </CardAction>
                   </CardHeader>
                   <CardContent className="grid gap-2">
