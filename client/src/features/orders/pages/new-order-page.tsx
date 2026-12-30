@@ -98,10 +98,13 @@ const CUSTOMER_DISCOUNT = "Customer discount"
 
 const tileKey = (item: string, service: string) => `${item}:${service}`
 
-/** /orders/new — a new order; /orders/new?copy=<id> starts from another order's items. */
+/**
+ * /orders/new: a new order; ?copy=<id> starts from another order's items,
+ * ?customer=<id> with that customer chosen (New order in the customer window).
+ */
 export function NewOrderPage() {
   const [params] = useSearchParams()
-  return <OrderScreen sourceId={params.get("copy")} mode="new" />
+  return <OrderScreen sourceId={params.get("copy")} customerId={params.get("customer")} mode="new" />
 }
 
 /** /orders/:id/edit — change an order that hasn't been collected. */
@@ -110,12 +113,15 @@ export function EditOrderPage() {
   return <OrderScreen sourceId={id} mode="edit" />
 }
 
-function OrderScreen({ sourceId, mode }: { sourceId: string | null; mode: "new" | "edit" }) {
+type OrderScreenProps = { sourceId: string | null; customerId?: string | null; mode: "new" | "edit" }
+
+function OrderScreen({ sourceId, customerId, mode }: OrderScreenProps) {
   const load = useCallback(async (): Promise<Loaded> => {
     const [catalogue, source] = await Promise.all([getPosCatalogue(), sourceId ? getOrder(sourceId) : null])
-    const customer = source ? await getCustomer(source.customer) : null
+    const chosen = source?.customer ?? customerId
+    const customer = chosen ? await getCustomer(chosen) : null
     return { catalogue, source, customer }
-  }, [sourceId])
+  }, [sourceId, customerId])
   const loaded = useRecords(load, null as Loaded | null)
 
   if (loaded.loading) {
@@ -164,11 +170,11 @@ function OrderScreen({ sourceId, mode }: { sourceId: string | null; mode: "new" 
   }
   return (
     <PosScreen
-      key={`${mode}:${sourceId ?? ""}`}
+      key={`${mode}:${sourceId ?? customerId ?? ""}`}
       catalogue={catalogue}
       editing={editing}
       copiedFrom={mode === "new" ? source : null}
-      initial={source ? draftFrom(source, customer, catalogue, mode === "edit") : emptyDraft}
+      initial={source ? draftFrom(source, customer, catalogue, mode === "edit") : draftFor(customer, catalogue)}
     />
   )
 }
@@ -212,6 +218,22 @@ function splitNotes(text: string, chipNames: string[]) {
   return {
     chips: parts.filter((p) => chipNames.includes(p)),
     notes: parts.filter((p) => !chipNames.includes(p)).join(". "),
+  }
+}
+
+/** A new order for this customer: their saved notes and own discount filled in, as when they are picked. */
+function draftFor(customer: Customer | null, catalogue: PosCatalogue): Draft {
+  if (!customer) return emptyDraft
+  const percent = Number(customer.discount_percent)
+  return {
+    ...emptyDraft,
+    customer,
+    ...splitNotes(customer.notes, catalogue.order_notes.map((n) => n.name)),
+    ...(percent > 0 && {
+      discountType: "percent" as const,
+      discountValue: String(percent),
+      discountReason: CUSTOMER_DISCOUNT,
+    }),
   }
 }
 

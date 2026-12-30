@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { MASTER } from "@/features/masters/types"
 import { useMasters } from "@/features/masters/use-masters"
 import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/errors"
+import { CustomerProfileButton } from "@/features/customers/components/customer-profile-button"
 import { useAuth } from "@/lib/auth/use-auth"
 import { formatMoney, shopDateFormat } from "@/lib/format"
 import { useRecords } from "@/lib/use-records"
@@ -134,8 +135,8 @@ export function CollectionPage() {
                   <CardHeader>
                     <CardTitle>{group.name}</CardTitle>
                     <span className="text-sm text-muted-foreground tabular-nums">{group.phone}</span>
-                    {canCollect && group.orders.length > 1 && (
-                      <CardAction>
+                    <CardAction className="flex items-center gap-2">
+                      {canCollect && group.orders.length > 1 && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -143,8 +144,9 @@ export function CollectionPage() {
                         >
                           {allChosen ? "Clear" : `Select all ${group.orders.length}`}
                         </Button>
-                      </CardAction>
-                    )}
+                      )}
+                      <CustomerProfileButton customerId={group.id} name={group.name} onChanged={ready.reload} />
+                    </CardAction>
                   </CardHeader>
                   <CardContent className="grid gap-2">
                     {group.orders.map((o) => (

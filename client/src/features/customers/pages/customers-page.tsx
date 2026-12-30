@@ -14,6 +14,7 @@ import { formatMoney, shopDateFormat } from "@/lib/format"
 import { MoneyDialog } from "@/features/payments/components/money-dialog"
 import { settleCustomer } from "@/features/payments/services/payments.service"
 import { deleteCustomer, getCustomers } from "../services/customer.service"
+import { CustomerProfileButton } from "../components/customer-profile-button"
 import { CustomerFormDialog } from "../components/customer-form-dialog"
 import type { Customer } from "../types"
 
@@ -78,11 +79,15 @@ export function CustomersPage() {
         accessorKey: "name",
         header: "Customer",
         cell: ({ row }) => (
-          <div className="grid">
-            <span className="font-medium">{row.original.name}</span>
-            {row.original.notes && (
-              <span className="max-w-xs truncate text-xs text-muted-foreground">{row.original.notes}</span>
-            )}
+          <div className="flex items-center justify-between gap-3">
+            <div className="grid">
+              {/* on a phone a long name wraps, so the person icon stays in view */}
+              <span className="w-max max-w-44 font-medium whitespace-normal sm:max-w-none">{row.original.name}</span>
+              {row.original.notes && (
+                <span className="max-w-52 truncate text-xs text-muted-foreground sm:max-w-xs">{row.original.notes}</span>
+              )}
+            </div>
+            <CustomerProfileButton customerId={row.original.id} name={row.original.name} onChanged={fetchCustomers} />
           </div>
         ),
       },
@@ -138,7 +143,7 @@ export function CustomersPage() {
         ),
       },
     ],
-    [canEdit, canDelete, canSettle],
+    [canEdit, canDelete, canSettle, fetchCustomers],
   )
 
   async function confirmDelete() {

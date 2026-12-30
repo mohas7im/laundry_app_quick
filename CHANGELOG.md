@@ -3,6 +3,7 @@
 Plain-language notes for the owner, newest first. One block per go-live.
 
 ## Unreleased
+- Customer window: tap the person icon next to a customer's name (Customers, Orders, an open order, Collection, New order) to see everything about them in one place: what they still owe, how many orders, total ordered and paid, first and last order, how often they come, their orders, unpaid orders, payments and details. Staff can settle the balance, edit the customer or start a new order from there. The Assistant tells the owner about it under "What's new".
 - Owner dashboard: Home, Sales, Customers, and Money tabs now show live shop figures in the approved Comfort+ design. The owner menu opens the normal shop view, access settings, and user passwords.
 - Users page (owner): the owner can edit every user's profile: username, name, email (optional), phone, roles and branches, active on or off, and set a password. Each change is recorded. Changing a username or roles signs that person out so the change applies at once.
 - New login page for everyone: an animated Comfort+ screen that fits one phone or laptop screen with no scrolling. Staff now sign in with a username (`admin`, `cashier`, `supervisor`, `driver`, `comfort`), taken from their current email. Email logins keep working as before, and email is now optional for staff. A new "Stay signed in" box keeps you signed in for 30 days; without it you are signed out after about 12 hours or when you close the browser. Browsers can now offer to save the password.

@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+from uuid import UUID
 
 from django.db.models import Count, F, Prefetch, Q
 from django.conf import settings
@@ -97,7 +98,14 @@ def search_orders(qs, params):
       placed_from / placed_to (taken)   ready_from / ready_to (cleaned)
       collected_from / collected_to     paid_from / paid_to (a payment on those days)
       payment_method=cash (paid with it, or set to it, e.g. on_account)
+      customer=<id> (the customer page)
     """
+    customer = params.get('customer', '').strip()
+    if customer:
+        try:
+            qs = qs.filter(customer_id=UUID(customer))
+        except ValueError:
+            raise serializers.ValidationError({'customer': 'Choose a customer from the list.'})
     status_filter = params.get('status')  # ?status=ready or ?status=received,ready
     if status_filter:
         qs = qs.filter(status__in=status_filter.split(','))

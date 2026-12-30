@@ -4,6 +4,7 @@ import { SearchIcon, UserPlusIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { CustomerProfileButton } from "@/features/customers/components/customer-profile-button"
 import { CustomerFormDialog } from "@/features/customers/components/customer-form-dialog"
 import { searchCustomers } from "@/features/customers/services/customer.service"
 import type { Customer } from "@/features/customers/types"
@@ -79,9 +80,12 @@ export function CustomerPicker({
             </span>
           )}
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Change customer" onClick={() => onChange(null)}>
-          <XIcon />
-        </Button>
+        <div className="flex gap-1">
+          <CustomerProfileButton customerId={value.id} name={value.name} duringOrder />
+          <Button variant="ghost" size="icon" aria-label="Change customer" onClick={() => onChange(null)}>
+            <XIcon />
+          </Button>
+        </div>
       </div>
     )
   }

@@ -1,11 +1,14 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from django.utils import timezone
+
 from reports.dashboard_queries import customer_counts, sales_periods
 
 from .models import BossMemory, ToolAudit
 from .order_reads import overdue_filter
 from .tools import Metrics
+from .whats_new import news_for
 
 TOPICS = {
     'money': ('money_due', 'money_due_by_customer'),
@@ -99,4 +102,5 @@ def welcome_for(user, metrics: Metrics) -> dict:
     opening = f"Picking up on {TOPIC_NAMES[topic]}." if topic else "Here's a quick look at the shop."
     update = lead['detail']
     return {'greeting': greeting_for(metrics.now), 'small_talk': f'{opening} {update}.', 'suggestions': cards,
+            'news': news_for(timezone.localtime(metrics.now).date()),
             **metrics.scope.coverage(metrics.now)}

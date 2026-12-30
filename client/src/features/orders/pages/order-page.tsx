@@ -27,6 +27,7 @@ import {
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
 import { getApiErrorMessage } from "@/lib/api/errors"
+import { CustomerProfileButton } from "@/features/customers/components/customer-profile-button"
 import { useAuth } from "@/lib/auth/use-auth"
 import { formatMoney, shopDateFormat } from "@/lib/format"
 import { useRecords } from "@/lib/use-records"
@@ -126,9 +127,11 @@ export function OrderPage() {
                 </Badge>
               )}
             </h2>
-            <p className="text-sm text-muted-foreground">
-              {o.customer_name} · ready by {longDate.format(new Date(o.ready_by))}
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+              {o.customer_name}
+              <CustomerProfileButton customerId={o.customer} name={o.customer_name} onChanged={order.reload} />
+              · ready by {longDate.format(new Date(o.ready_by))}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">

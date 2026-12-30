@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MASTER } from "@/features/masters/types"
 import { useMasters } from "@/features/masters/use-masters"
+import { CustomerProfileButton } from "@/features/customers/components/customer-profile-button"
 import { useAuth } from "@/lib/auth/use-auth"
 import { formatMoney, shopDateFormat } from "@/lib/format"
 import { useRecords } from "@/lib/use-records"
@@ -44,6 +45,7 @@ export function OrdersPage() {
   const [search, setSearch] = useState<OrderSearch>(defaultSearch)
   const fetchOrders = useCallback(() => getOrders(search), [search])
   const orders = useRecords(fetchOrders, [] as OrderSearchRow[])
+  const { reload: reloadOrders } = orders
 
   const set = (key: keyof OrderSearch, value: string | undefined) => setForm((f) => ({ ...f, [key]: value || undefined }))
 
@@ -86,9 +88,16 @@ export function OrdersPage() {
         accessorFn: (o) => `${o.customer_name} ${o.customer_phone}`,
         header: "Customer",
         cell: ({ row }) => (
-          <div className="grid">
-            <span>{row.original.customer_name}</span>
-            <span className="text-xs text-muted-foreground tabular-nums">{row.original.customer_phone}</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="grid">
+              <span>{row.original.customer_name}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{row.original.customer_phone}</span>
+            </div>
+            <CustomerProfileButton
+              customerId={row.original.customer}
+              name={row.original.customer_name}
+              onChanged={reloadOrders}
+            />
           </div>
         ),
       },
@@ -174,7 +183,7 @@ export function OrdersPage() {
         ),
       },
     ],
-    [navigate, can],
+    [navigate, can, reloadOrders],
   )
 
   return (

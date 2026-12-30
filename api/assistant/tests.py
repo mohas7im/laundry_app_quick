@@ -23,6 +23,7 @@ from .config import DEFAULT_REALTIME_MODEL, SYSTEM, AssistantUnavailable
 from .models import BusinessFact, ToolAudit, Usage, VoiceLease
 from .onboarding import business_facts
 from .tools import TOOLS, Scope
+from .whats_new import NEWS, news_for
 
 ROOT = '/api/owner/assistant/'
 SAMPLE_MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
@@ -118,6 +119,13 @@ class AssistantTests(Base):
         self.assertEqual(details['orders'], '1 late')
         self.assertNotIn('999.00', json.dumps(result))
         self.assertNotIn(self.customer.phone, json.dumps(result))
+
+    def test_welcome_tells_what_is_new_for_three_weeks(self):
+        released = NEWS[0]['date']
+        for days, shown in ((-1, False), (0, True), (20, True), (21, False)):
+            ids = [item['id'] for item in news_for(released + timedelta(days=days))]
+            self.assertEqual(NEWS[0]['id'] in ids, shown, days)
+        self.assertIn('news', self.result(self.client.get(ROOT + 'welcome/')))
 
     def test_welcome_varies_by_visit_date_and_handles_empty_scope(self):
         path = ROOT + f'welcome/?branch={self.shj.pk}'

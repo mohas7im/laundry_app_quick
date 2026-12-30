@@ -48,7 +48,12 @@ export const ENDPOINTS = {
   },
   menus: { ...crud("/api/menus"), my: "/api/menus/my/" },
   users: crud("/api/users"),
-  customers: { ...crud("/api/customers"), options: "/api/customers/options/" },
+  customers: {
+    ...crud("/api/customers"),
+    options: "/api/customers/options/",
+    summary: (id: Id) => `/api/customers/${id}/summary/`,
+    payments: (id: Id) => `/api/customers/${id}/payments/`,
+  },
   orders: {
     ...crud("/api/orders"),
     pay: (id: Id) => `/api/orders/${id}/pay/`,
