@@ -3,6 +3,7 @@ import { Clock3, CreditCard, Lightbulb, TrendingDown } from "lucide-react"
 
 import { shopDateFormat } from "@/lib/format"
 import type { Mood, WelcomeData } from "./api"
+import { WhatsNew } from "./whats-new"
 import { Robot } from "./robot"
 
 const tiles = { money: CreditCard, orders: Clock3, sales: TrendingDown, customers: Lightbulb }
@@ -58,6 +59,7 @@ export function Welcome({ reading, gaze, mood, send, data, retry, failed, resume
       <h1 id="owner-title">What shall we look at, Boss?</h1>
       <p>Sales, money, customers or a fresh idea. Ask me like you would ask a friend.</p>
     </div>
+    {data?.news?.length ? <WhatsNew news={data.news} /> : null}
     <div className="assistant-picks">
       <div className="assistant-picks-heading"><h2>Picked for you today</h2><time dateTime={now.toISOString()}>{today}</time></div>
       {data ? <div className="assistant-actions" role="group" aria-label="Suggested questions">

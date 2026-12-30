@@ -4,7 +4,7 @@
 import { ENDPOINTS } from "@/lib/api/endpoints"
 import { http } from "@/lib/api/http"
 import type { Page } from "@/lib/api/http"
-import type { Customer, CustomerOptions, CustomerRequest } from "../types"
+import type { Customer, CustomerOptions, CustomerPayment, CustomerRequest, CustomerSummary } from "../types"
 
 export const getCustomers = () => http.get<Customer[]>(ENDPOINTS.customers.list)
 
@@ -15,6 +15,10 @@ export const searchCustomers = (term: string, pageSize = 8) =>
     .then((page) => page.items)
 
 export const getCustomer = (id: string) => http.get<Customer>(ENDPOINTS.customers.byId(id))
+
+/** The customer window: figures, and payments at this branch (newest first). */
+export const getCustomerSummary = (id: string) => http.get<CustomerSummary>(ENDPOINTS.customers.summary(id))
+export const getCustomerPayments = (id: string) => http.get<CustomerPayment[]>(ENDPOINTS.customers.payments(id))
 
 /** Price lists and preference questions for the customer form. */
 export const getCustomerOptions = () => http.get<CustomerOptions>(ENDPOINTS.customers.options)

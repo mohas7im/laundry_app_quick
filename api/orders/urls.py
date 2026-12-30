@@ -1,6 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from .customer_profile import CustomerPaymentsView, CustomerSummaryView
 from .views import (
     CollectionCollectView,
     CollectionListView,
@@ -30,4 +31,6 @@ urlpatterns = router.urls + [
     path('payments/', PaymentListView.as_view(), name='payment-list'),
     path('customers/<uuid:customer_id>/balance/', CustomerBalanceView.as_view(), name='customer-balance'),
     path('customers/<uuid:customer_id>/settle/', CustomerBalanceView.as_view(), name='customer-settle'),
+    path('customers/<uuid:customer_id>/summary/', CustomerSummaryView.as_view(), name='customer-summary'),
+    path('customers/<uuid:customer_id>/payments/', CustomerPaymentsView.as_view(), name='customer-payments'),
 ]

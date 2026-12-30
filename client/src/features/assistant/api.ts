@@ -21,7 +21,9 @@ export type Suggestion = {
   detail: string
   prompt: string
 }
-export type WelcomeData = Coverage & { greeting: string; small_talk: string; suggestions: Suggestion[] }
+/** A new thing in the app and where to find it (api/assistant/whats_new.py). */
+export type News = { id: string; date: string; title: string; text: string; link: string; link_label: string }
+export type WelcomeData = Coverage & { greeting: string; small_talk: string; suggestions: Suggestion[]; news?: News[] }
 export type Quick = "sales" | "sales_today" | "money" | "attention" | "overdue" | "unpaid"
 export type FactInput = { key: string; value: string; source: string; effective_date: string }
 export type Fact = FactInput & { id: number; history: (FactInput & { recorded_until: string })[] }

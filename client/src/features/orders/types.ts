@@ -169,6 +169,8 @@ export interface OrderSearchRow extends OrderListRow {
 
 /** GET /api/orders/ filters; dates are shop days "2026-11-22", from/to included. */
 export interface OrderSearch {
+  /** One customer's orders (the customer window). */
+  customer?: string
   search_term?: string
   status?: string
   express?: "true" | "false"

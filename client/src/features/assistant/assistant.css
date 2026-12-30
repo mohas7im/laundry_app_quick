@@ -97,6 +97,17 @@ html:has(.assistant-conversation) { overscroll-behavior-y: none; }
   font-weight: 700; letter-spacing: -.7px; text-align: center;
 }
 .assistant-hero > p { position: relative; max-width: 296px; color: #555c8a; text-align: center; font-size: 14.5px; }
+/* margin, not padding: the card has its own border */
+.assistant-news { display: grid; gap: 10px; margin: 22px 20px 0; }
+.assistant-news article { display: grid; gap: 6px; padding: 14px; border: 1px solid #c3cbf0; border-radius: 18px; background: #f4f6ff; text-align: left; }
+.assistant-news small { display: flex; align-items: center; gap: 6px; color: #2f3fb0; font-size: 12px; font-weight: 600; }
+.assistant-news small svg { width: 15px; height: 15px; }
+.assistant-news h2 { font-size: 16px; font-weight: 600; }
+.assistant-news p { font-size: 14px; line-height: 1.5; }
+.assistant-news div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.assistant-news a, .assistant-news button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; font-weight: 600; }
+.assistant-news a { color: white; background: var(--assistant-navy); }
+.assistant-news button { color: var(--assistant-navy); }
 .assistant-picks { display: grid; gap: 10px; padding: 26px 20px 0; }
 .assistant-picks-heading { display: flex; justify-content: space-between; align-items: center; }
 .assistant-picks-heading h2, .assistant-quick-replies h2 {
