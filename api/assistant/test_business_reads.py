@@ -283,6 +283,17 @@ class BusinessReadTests(Base):
 
     @patch.dict('os.environ', ENV)
     @patch('assistant.chat.post_json')
+    def test_an_empty_model_reply_is_asked_for_once_more(self, provider):
+        provider.side_effect = [{'usage': USAGE, 'stop_reason': 'end_turn', 'content': []},
+                                {'usage': USAGE, 'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'Here it is, Boss.'}]}]
+        response = self.client.post(ROOT + 'chat/' + self.scope, {'question': 'Why were November sales low?'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['answer'], 'Here it is, Boss.')
+        self.assertIn('period_report', provider.call_args_list[0].args[2]['system'])
+        self.assertEqual(provider.call_args_list[1].args[2]['tool_choice'], {'type': 'none'})
+
+    @patch.dict('os.environ', ENV)
+    @patch('assistant.chat.post_json')
     def test_statement_is_answered_without_the_model(self, provider):
         response = self.client.post(ROOT + 'chat/' + self.scope, {
             'question': 'December statement', 'structured': True, 'plan_b': True, 'conversation_id': None}, format='json')

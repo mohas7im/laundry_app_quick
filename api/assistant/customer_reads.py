@@ -123,4 +123,4 @@ def money_due_by_customer(metrics: Metrics, aging: bool, page_number: int = 1) -
                                zip(('0-7 days', '8-30 days', 'Over 30 days'), ('recent', 'middle', 'older'), strict=True)}
         return result
 
-    return page(rows, page_number, debtor)
+    return page(rows, page_number, debtor, size=20)

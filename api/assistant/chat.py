@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from .budget import cost, reserve, settle
-from .config import MAX_TOOL_CALLS, SYSTEM, AssistantUnavailable, env_value
+from .config import ANSWER_SECONDS, CALL_SECONDS, MAX_TOOL_CALLS, SYSTEM, AssistantUnavailable, env_value
 from .memory import MEMORY_TOOL, parse_candidates, parse_extraction, remember
 from .onboarding import FACT_TOOLS, run_fact_tool
 from .providers import ModelRejected, key_for, post_json
@@ -34,7 +34,7 @@ ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages'
 
 def claude_call(user, key: str, payload: dict, deadline: float) -> dict:
     model = payload['model']
-    timeout = min(12.0, deadline - monotonic())
+    timeout = min(CALL_SECONDS, deadline - monotonic())
     size = len(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
     if timeout <= 0 or size > MAX_BODY:
         raise AssistantUnavailable('Please try a shorter question or ask for a smaller report.')
@@ -87,7 +87,7 @@ def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = Fa
     if model not in RATES and not deep:
         raise AssistantUnavailable()
     model = model if model in RATES else DEFAULT_MODEL
-    deadline = monotonic() + 42
+    deadline = monotonic() + ANSWER_SECONDS
 
     def run(selected: str) -> dict:
         return _answer(user, scope, question, coverage, key, selected, deadline, deep=deep,
@@ -121,6 +121,7 @@ def _answer(user, scope: Scope, question: str, coverage: dict, key: str, model: 
     charts = []
     proposals = {}
     remaining = MAX_TOOL_CALLS
+    nudged = False
     if prefetch:
         name, arguments = prefetch
         data = run_tool(name, arguments, user, scope)
@@ -129,7 +130,7 @@ def _answer(user, scope: Scope, question: str, coverage: dict, key: str, model: 
         system += '\nVerified data for this shortcut: ' + json.dumps({name: data})
         if name == 'sales_trend':
             charts.append(data)
-    for _ in range(MAX_TOOL_CALLS + 1):
+    for _ in range(MAX_TOOL_CALLS + 2):
         choice = {'type': 'none'} if remaining == 0 else {'type': 'auto'}
         # Verified 2026-12-13 at https://platform.claude.com/docs/en/build-with-claude/effort
         payload = {'model': model, 'max_tokens': STRUCTURED_OUTPUT if structured else MAX_OUTPUT, 'system': system, 'messages': messages.copy(),
@@ -149,6 +150,14 @@ def _answer(user, scope: Scope, question: str, coverage: dict, key: str, model: 
                     presentation.update(mood=mood, memory_pending=_learn(user, key, candidates))
                 return {'answer': text, 'charts': charts, 'fact_proposals': list(proposals.values()),
                         **coverage, **presentation}
+            if not nudged:  # The model stopped without a word. Ask once for the answer.
+                nudged = True
+                remaining = 0
+                last = messages[-1]['content']
+                last = [{'type': 'text', 'text': last}] if isinstance(last, str) else last
+                messages[-1] = {'role': 'user', 'content': [
+                    *last, {'type': 'text', 'text': 'Answer Boss now with the data you already have.'}]}
+                continue
         if len(calls) > 24 or not calls or remaining == 0:
             break
         messages.append({'role': 'assistant', 'content': blocks})

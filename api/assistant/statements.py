@@ -139,6 +139,11 @@ def write_statement(report: dict) -> tuple[str, list[dict]]:
     if report['services']:
         blocks.append({'type': 'table', 'title': 'Services, before discounts', 'columns': ['Service', 'Orders', 'Sales'], 'rows': [
             [row['name'], str(row['orders']), aed(row['sales'])] for row in report['services']]})
+    owing = report['unpaid_customers']
+    if owing['count']:
+        more = '' if owing['count'] <= 10 else f": the largest 10 of {owing['count']}"
+        blocks.append({'type': 'table', 'title': f'Who still has to pay{more}', 'columns': ['Customer', 'Orders', 'To collect'],
+                       'rows': [[row['name'], str(row['orders']), aed(row['still_unpaid'])] for row in owing['largest'][:10]]})
     blocks.append({'type': 'table', 'title': 'Top customers', 'columns': ['Customer', 'Orders', 'Sales', 'Still to collect'],
                    'rows': [[row['name'], str(row['orders']), aed(row['sales']), aed(row['still_unpaid'])]
                             for row in report['top_customers']]})
@@ -152,7 +157,7 @@ def write_statement(report: dict) -> tuple[str, list[dict]]:
         note = f'The software has orders from {_day(began)}, so earlier days are empty. ' + note
     blocks.append({'type': 'alert', 'tone': 'info', 'text': note})
     period = title if len(title) <= 40 else f'{first} to {last}'
-    questions = [f'Who still has to pay for {period}?', f'What should we improve after {period}?',
+    questions = [f'What should we improve after {period}?',
                  'Work out my profit. I will tell you the rent and salaries.']
     blocks += [{'type': 'follow_up_questions', 'items': questions}, {'type': 'data_source', 'period': title}]
     lines = [opening, '', f"- Average order: **{aed(report['average_order'])}**",

@@ -32,7 +32,10 @@ def limit(name: str, default: str) -> Decimal:
 
 
 SYSTEM = Path(__file__).with_name('prompt.md').read_text(encoding='utf-8')
-MAX_TOOL_CALLS = 5
+MAX_TOOL_CALLS = 8
+# One model call may take 30 s and a whole answer 55 s. The web server gives a request 75 s (gunicorn --timeout).
+CALL_SECONDS = 30.0
+ANSWER_SECONDS = 55
 VOICE_SECONDS = 120
 VOICE_TOOL_CALLS = 15
 

@@ -7,11 +7,11 @@ TEXT_SIZE = 600
 PAGE = {'type': 'integer', 'minimum': 1, 'maximum': 100_000}
 
 
-def page(rows: QuerySet, number: int, serialize: Callable) -> dict:
-    start = (number - 1) * PAGE_SIZE
-    batch = list(rows[start:start + PAGE_SIZE + 1])
-    return {'items': [serialize(row) for row in batch[:PAGE_SIZE]], 'page_number': number,
-            'next_page': number + 1 if len(batch) > PAGE_SIZE and number < PAGE['maximum'] else None}
+def page(rows: QuerySet, number: int, serialize: Callable, size: int = PAGE_SIZE) -> dict:
+    start = (number - 1) * size
+    batch = list(rows[start:start + size + 1])
+    return {'items': [serialize(row) for row in batch[:size]], 'page_number': number,
+            'next_page': number + 1 if len(batch) > size and number < PAGE['maximum'] else None}
 
 
 def text_page(value: str, number: int) -> dict:

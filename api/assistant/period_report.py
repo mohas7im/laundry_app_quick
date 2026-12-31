@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .tools import Metrics
 
 LIST_SIZE = 8
+DEBTORS = 15
 PAST_PERIODS = ('yesterday', 'last_week', 'last_month')
 METHODS = dict(Order.PaymentMethod.choices)
 
@@ -107,6 +108,8 @@ def period_report(metrics: Metrics, from_date: str, to_date: str) -> dict:
     top = (orders.values('customer_id', 'customer__name')
            .annotate(sales=Sum('total'), count=Count('pk'), due=Sum(BALANCE, filter=Q(total__gt=F('paid_amount'))))
            .order_by('-sales', 'customer__name', 'customer_id'))
+    debtors = orders.filter(total__gt=F('paid_amount')).values('customer_id', 'customer__name').annotate(
+        due=Sum(BALANCE), count=Count('pk'), oldest=Min('created_at')).order_by('-due', 'customer__name', 'customer_id')
     kinds = {row['customer__customer_type']: row for row in orders.values('customer__customer_type').annotate(
         sales=Sum('total'), count=Count('pk'), due=Sum(BALANCE, filter=Q(total__gt=F('paid_amount')))).order_by()}
     new = Customer.objects.filter(created_at__gte=start, created_at__lt=end)
@@ -136,6 +139,11 @@ def period_report(metrics: Metrics, from_date: str, to_date: str) -> dict:
                            for kind, label in Customer.Type.choices if kind in kinds],
         'top_customers': [{'name': row['customer__name'], 'customer_id': str(row['customer_id']), 'orders': row['count'],
                            'sales': money(row['sales']), 'still_unpaid': money(row['due'])} for row in top[:LIST_SIZE]],
+        'unpaid_customers': {
+            'count': debtors.count(), 'shown': 'The largest balances first.',
+            'largest': [{'name': row['customer__name'], 'customer_id': str(row['customer_id']), 'orders': row['count'],
+                         'still_unpaid': money(row['due']), 'oldest_order': timezone.localdate(row['oldest']).isoformat()}
+                        for row in debtors[:DEBTORS]]},
         'best_day': max(days_open, key=lambda day: Decimal(day['sales'])) if days_open else None,
         'weekly': [{'from': week[0]['date'], 'to': week[-1]['date'], 'orders': sum(day['orders'] for day in week),
                     'sales': money(sum((Decimal(day['sales']) for day in week), ZERO))} for week in weeks]
