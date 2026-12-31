@@ -12,6 +12,7 @@ from .memory import MEMORY_TOOL, parse_candidates, parse_extraction, remember
 from .onboarding import FACT_TOOLS, run_fact_tool
 from .providers import ModelRejected, key_for, post_json
 from .response_blocks import parse_response
+from .statements import find_period, statement_period, write_statement
 from .tools import TOOLS, Scope, run_tool
 
 DEFAULT_MODEL = 'claude-opus-5-5'
@@ -56,6 +57,25 @@ def claude_call(user, key: str, payload: dict, deadline: float) -> dict:
     except (KeyError, TypeError, ValueError) as exc:
         raise AssistantUnavailable() from exc
     return response
+
+
+def statement(user, scope: Scope, question: str, coverage: dict) -> dict | None:
+    """A plain request for a statement: exact figures at once, with no model call, cost or arithmetic."""
+    dates = statement_period(question, timezone.localdate())
+    if dates is None:
+        return None
+    data = run_tool('period_report', {'from_date': dates[0].isoformat(), 'to_date': dates[1].isoformat()}, user, scope)
+    text, blocks = write_statement(data['data'])
+    return {'answer': text, 'charts': [], 'fact_proposals': [], **coverage, 'blocks': blocks, 'checked_data': True,
+            'mood': 'neutral', 'memory_pending': False}
+
+
+def past_report(question: str) -> tuple[str, dict] | None:
+    """Read the finished period named in the question before the model starts, which saves a round trip."""
+    found = find_period(question, timezone.localdate())
+    if found is None:
+        return None
+    return 'period_report', {'from_date': found[0].isoformat(), 'to_date': found[1].isoformat()}
 
 
 def answer(user, scope: Scope, question: str, coverage: dict, *, deep: bool = False,

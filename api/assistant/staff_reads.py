@@ -7,18 +7,18 @@ from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Sum
 from accounts.models import User
 from cashier.models import Shift
 from orders.models import Order, OrderStatusHistory, Payment
-from reports.owner_queries import compared_periods
 from reports.queries import money
 
 from .pages import page
+from .period_report import bounds
 
 if TYPE_CHECKING:
     from .tools import Metrics
 
 
 def staff_performance(metrics: Metrics, period: str, page_number: int = 1) -> dict:
-    start, end = compared_periods(metrics.now)[period][0]
-    intake = metrics.all_orders.filter(created_at__gte=start)
+    start, end = bounds(period, metrics.now)
+    intake = metrics.all_orders.filter(created_at__gte=start, created_at__lt=end)
     history = OrderStatusHistory.objects.filter(order__in=metrics.all_orders, changed_at__gte=start, changed_at__lt=end)
     cash = Payment.objects.filter(order__in=metrics.all_orders, method=Order.PaymentMethod.CASH,
                                   created_at__gte=start, created_at__lt=end)
