@@ -11,7 +11,7 @@ from common.results import BaseResult, ErrorCode
 from reports.owner_views import _branch_id
 
 from .budget import VOICE_BUDGET_MESSAGE, record_voice_usage
-from .chat import answer
+from .chat import answer, past_report, statement
 from .config import AssistantUnavailable, env_value
 from .conversations import context_for, conversations_for, save_turn
 from .memory import memory_summary
@@ -82,9 +82,14 @@ class ChatView(OwnerAssistantView):
         if data.get('conversation_id') is not None:
             conversation = get_object_or_404(conversations_for(request.user, scope.branch_id), pk=data['conversation_id'])
         history = context_for(conversation) if 'conversation_id' in data else data['history']
-        result = answer(request.user, scope, data['question'], scope.coverage(sent), deep=data['deep'],
-                        history=history, structured=data['structured'], prefetch=QUICK_TOOLS.get(data.get('quick')),
-                        memory=memory_summary(request.user) if data['plan_b'] else None)
+        coverage = scope.coverage(sent)
+        plain = data['structured'] and not data['deep'] and 'quick' not in data
+        result = statement(request.user, scope, data['question'], coverage) if plain else None
+        if result is None:
+            result = answer(request.user, scope, data['question'], coverage, deep=data['deep'],
+                            history=history, structured=data['structured'],
+                            prefetch=QUICK_TOOLS.get(data.get('quick')) or past_report(data['question']),
+                            memory=memory_summary(request.user) if data['plan_b'] else None)
         if data['plan_b']:
             result['data_source'] = 'live' if env_value('ASSISTANT_DATA_SOURCE', 'test').lower() == 'live' else 'test'
         if 'conversation_id' in data:

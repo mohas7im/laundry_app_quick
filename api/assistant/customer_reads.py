@@ -11,11 +11,11 @@ from customers.models import Customer
 from customers.serializers import normalize_phone
 from orders.models import Order, Payment
 from reports.dashboard_queries import BALANCE
-from reports.owner_queries import compared_periods
 from reports.queries import money
 
 from .order_reads import order_row, payment_row
 from .pages import page, text_page
+from .period_report import bounds
 
 if TYPE_CHECKING:
     from .tools import Metrics
@@ -87,7 +87,7 @@ def customer_profile(metrics: Metrics, customer_id: str, section: str | None = N
 
 
 def top_customers(metrics: Metrics, period: str, by: str = 'spend', page_number: int = 1) -> dict:
-    start, end = compared_periods(metrics.now)[period][0]
+    start, end = bounds(period, metrics.now)
     orders = metrics.orders.filter(created_at__gte=start, created_at__lt=end)
     field = {'spend': 'spend', 'orders': 'order_count', 'balance': 'balance_due'}[by]
     rows = customer_totals(customers(metrics), orders).filter(order_count__gt=0)
@@ -123,4 +123,4 @@ def money_due_by_customer(metrics: Metrics, aging: bool, page_number: int = 1) -
                                zip(('0-7 days', '8-30 days', 'Over 30 days'), ('recent', 'middle', 'older'), strict=True)}
         return result
 
-    return page(rows, page_number, debtor)
+    return page(rows, page_number, debtor, size=20)

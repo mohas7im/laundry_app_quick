@@ -21,6 +21,7 @@ from .customer_reads import customer_profile, find_customers, lapsed_customers, 
 from .models import ToolAudit
 from .order_reads import find_orders, order_detail
 from .pages import PAGE
+from .period_report import PAST_PERIODS, bounds, period_report
 from .staff_reads import staff_performance
 
 PERIODS = ('today', 'week', 'month')
@@ -95,7 +96,7 @@ class Metrics:
                 if duration is not None else None}
 
     def staff_activity(self, period: str) -> dict:
-        start, end = compared_periods(self.now)[period][0]
+        start, end = bounds(period, self.now)
         intake = self.orders.filter(created_at__gte=start, created_at__lt=end)
         changes = OrderStatusHistory.objects.filter(order__in=self.orders, changed_at__gte=start, changed_at__lt=end)
         return {'period': period, 'orders_taken': intake.count(),
@@ -173,6 +174,7 @@ def argument_summary(args: dict, fields: dict) -> dict:
 
 
 PERIOD = {'type': 'string', 'enum': PERIODS}
+ANY_PERIOD = {'type': 'string', 'enum': (*PERIODS, *PAST_PERIODS)}
 ID = {'type': 'string', 'format': 'uuid', 'maxLength': 36}
 DATE = {'type': 'string', 'format': 'date', 'maxLength': 10}
 QUERY = {'type': 'string', 'maxLength': 120}
@@ -187,7 +189,12 @@ ORDER_FILTERS = object_schema({
     'customer': ID, 'branch': QUERY, 'overdue': {'type': 'boolean'},
 }, [])
 TOOLS = {
-    'sales_summary': Tool(Metrics.sales_summary, 'Boss sales, payments and comparison for the current period.',
+    'period_report': Tool(period_report, 'Complete report for any shop dates, both days included: sales, orders, paid, still '
+                          'unpaid, money received by method, weeks, days, services, companies and individuals, top '
+                          'customers and the period before. Use it for every statement, named month, past date, yesterday, '
+                          'last week, last month and for comparing two periods (one call for each).',
+                          {'from_date': DATE, 'to_date': DATE}),
+    'sales_summary': Tool(Metrics.sales_summary, 'Boss sales, payments and comparison for the running day, week or month only.',
                           {'period': PERIOD}),
     'sales_trend': Tool(Metrics.sales_trend, 'Boss chart: today by hour, trailing 7 or 30 shop days by day.',
                         {'period': PERIOD, 'granularity': {'type': 'string', 'enum': ('hour', 'day')}}),
@@ -195,7 +202,7 @@ TOOLS = {
     'customers_summary': Tool(Metrics.customers_summary, 'Month-to-date served, new, returning and lapsed counts.', {}),
     'orders_backlog': Tool(Metrics.orders_backlog, 'Production, ready, stale and recorded turnaround.', {}),
     'staff_activity': Tool(Metrics.staff_activity, 'Aggregate intake and status activity for a shop period.',
-                           {'period': PERIOD}),
+                           {'period': ANY_PERIOD}),
     'software_facts': Tool(Metrics.software_facts, 'Read the software and operations runbook.', {}),
     'find_customers': Tool(find_customers, 'Search name, company name or phone. Returns contact and order totals.',
                            {'query': QUERY, 'type': choices(*Customer.Type.values), 'page_number': PAGE},
@@ -205,7 +212,7 @@ TOOLS = {
                              {'customer_id': ID, 'section': choices('orders', 'payments', 'notes', 'address'),
                               'page_number': PAGE}, ('section', 'page_number')),
     'top_customers': Tool(top_customers, 'Rank by invoiced spend, order count or open balance on orders in the period.',
-                          {'period': PERIOD, 'by': choices('spend', 'orders', 'balance'), 'page_number': PAGE},
+                          {'period': ANY_PERIOD, 'by': choices('spend', 'orders', 'balance'), 'page_number': PAGE},
                           ('by', 'page_number')),
     'lapsed_customers': Tool(lapsed_customers, 'Customers whose last non-cancelled order is at least days old.',
                              {'days': {'type': 'integer', 'minimum': 1, 'maximum': 36500}, 'page_number': PAGE},
@@ -220,7 +227,7 @@ TOOLS = {
                          {'order_id': ID, 'section': choices('items', 'history', 'payments', 'upcharges', 'notes'),
                           'page_number': PAGE}, ('section', 'page_number')),
     'staff_performance': Tool(staff_performance, 'Named intake, status changes, cash, discounts, edits and cash-up.',
-                              {'period': PERIOD, 'page_number': PAGE}, ('page_number',)),
+                              {'period': ANY_PERIOD, 'page_number': PAGE}, ('page_number',)),
     'price_list': Tool(price_list, 'Catalogue prices in AED, optionally for one price list or item name. '
                        'Use section lists for the names and IDs of price lists.',
                        {'price_list_id': ID, 'query': QUERY, 'section': choices('prices', 'lists'), 'page_number': PAGE},

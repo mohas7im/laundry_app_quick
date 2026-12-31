@@ -1,6 +1,9 @@
 import json
+from datetime import date
 from unittest.mock import patch
 from uuid import uuid4
+
+from django.test import SimpleTestCase
 
 from accounts.test_management import Base
 from cashier.models import Shift
@@ -11,9 +14,14 @@ from masters.registry import ITEM_CATEGORY, PRICING_TYPE, UPCHARGE_TYPE
 from orders.models import Order, OrderLine, OrderLineUpcharge, OrderStatusHistory, Payment
 from reports.test_owner import NOW, at
 
-from .models import ToolAudit, Usage, VoiceLease
+from .models import ConversationTurn, ToolAudit, Usage, VoiceLease
+from .response_blocks import BLOCK_TYPES
+from .statements import find_period, statement_period
 from .tests import ENV, ROOT, USAGE
 from .tools import TOOLS
+
+NEW_YEAR = date(2027, 1, 1)
+DECEMBER = (date(2026, 12, 1), date(2026, 12, 31))
 
 
 class BusinessReadTests(Base):
@@ -243,3 +251,79 @@ class BusinessReadTests(Base):
         for name in TOOLS:
             with self.subTest(tool=name):
                 self.assertEqual(self.request_tool(name, lease=lease).status_code, 403)
+
+    def test_figures_scope_and_received_money(self):
+        self.order(self.person, self.dxb, at(12, 1), '40.00', '40.00', status=Order.Status.COLLECTED)
+        self.order(self.person, self.dxb, at(12, 2), '999.00', status=Order.Status.CANCELLED)
+        self.order(self.person, self.dxb, at(11, 5), '50.00', '50.00')
+        self.event(Payment, 'created_at', order=self.inside, amount='20.00', method=Order.PaymentMethod.CARD,
+                   received_by=self.staff)
+        report = self.read('period_report', {'from_date': '2026-12-01', 'to_date': '2026-12-31'})
+        self.assertEqual((report['sales'], report['orders'], report['paid'], report['still_unpaid']),
+                         ('140.00', 2, '60.00', '80.00'))
+        self.assertEqual((report['cancelled_orders'], report['returning_customers']), (1, 1))
+        self.assertEqual(report['money_received']['total'], '20.00')
+        self.assertEqual(report['money_received']['by_method'], [{'method': 'Card', 'amount': '20.00'}])
+        self.assertEqual(sum(week['orders'] for week in report['weekly']), 2)
+        self.assertEqual((report['previous']['from'], report['previous']['sales']), ('2026-11-22', '0.00'))
+        self.assertEqual(self.read('period_report', {'from_date': '2026-12-01', 'to_date': '2026-12-31'}, scope='')['sales'],
+                         '500.00')
+
+    def test_bad_ranges_are_refused(self):
+        for first, last in (('2026-12-10', '2026-12-01'), ('2020-01-01', '2026-12-01'), ('2027-06-01', '2027-06-30')):
+            with self.subTest(first=first):
+                self.assertEqual(self.request_tool('period_report', {'from_date': first, 'to_date': last}).status_code, 400)
+
+    def test_finished_periods_for_staff_and_customers(self):
+        self.order(self.person, self.dxb, at(11, 5), '50.00', '50.00')
+        rows = self.read('top_customers', {'period': 'last_month'})['items']
+        self.assertEqual([(row['name'], row['total_spent']) for row in rows], [(self.person.name, '50.00')])
+        self.assertEqual(self.read('staff_activity', {'period': 'last_month'})['orders_taken'], 1)
+        self.assertEqual(self.read('staff_performance', {'period': 'last_month'})['items'][0]['orders_taken'], 1)
+
+    @patch.dict('os.environ', ENV)
+    @patch('assistant.chat.post_json')
+    def test_an_empty_model_reply_is_asked_for_once_more(self, provider):
+        provider.side_effect = [{'usage': USAGE, 'stop_reason': 'end_turn', 'content': []},
+                                {'usage': USAGE, 'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'Here it is, Boss.'}]}]
+        response = self.client.post(ROOT + 'chat/' + self.scope, {'question': 'Why were November sales low?'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['answer'], 'Here it is, Boss.')
+        self.assertIn('period_report', provider.call_args_list[0].args[2]['system'])
+        self.assertEqual(provider.call_args_list[1].args[2]['tool_choice'], {'type': 'none'})
+
+    @patch.dict('os.environ', ENV)
+    @patch('assistant.chat.post_json')
+    def test_statement_is_answered_without_the_model(self, provider):
+        response = self.client.post(ROOT + 'chat/' + self.scope, {
+            'question': 'December statement', 'structured': True, 'plan_b': True, 'conversation_id': None}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        result = response.data['data']
+        provider.assert_not_called()
+        self.assertIn('AED 100.00', result['answer'])
+        self.assertTrue(result['checked_data'])
+        for block in result['blocks']:
+            fields = {key: value for key, value in block.items() if key != 'type'}
+            BLOCK_TYPES[block['type']](data=fields).is_valid(raise_exception=True)
+        self.assertLessEqual(len(result['blocks']), 16)
+        self.assertEqual(ConversationTurn.objects.get().question, 'December statement')
+        self.assertEqual(ToolAudit.objects.last().name, 'period_report')
+
+
+class PeriodWordsTests(SimpleTestCase):
+    def test_plain_statement_requests(self):
+        for question in ('December statement', 'Monthly statement', 'Sales in December', 'last month report',
+                         'Give me the full statement for December 2026, please', 'കഴിഞ്ഞ മാസത്തെ റിപ്പോർട്ട്', 'dec sales'):
+            with self.subTest(question=question):
+                self.assertEqual(statement_period(question, NEW_YEAR), DECEMBER)
+        self.assertEqual(statement_period('Yesterday report ', NEW_YEAR), (date(2026, 12, 31),) * 2)
+        self.assertEqual(statement_period('monthly report', date(2027, 1, 20)), (NEW_YEAR, date(2027, 1, 20)))
+        self.assertEqual(statement_period('last week report', NEW_YEAR), (date(2026, 12, 20), date(2026, 12, 26)))
+
+    def test_other_questions_go_to_the_model(self):
+        for question in ('Why were December sales low?', 'Compare December and November sales', 'How is this week doing?',
+                         'December 5 to 10 report', 'Hello', 'May I see the unpaid orders', 'Who are our top customers?'):
+            with self.subTest(question=question):
+                self.assertIsNone(statement_period(question, NEW_YEAR))
+        self.assertEqual(find_period('Why were December sales low?', NEW_YEAR)[:2], DECEMBER)
+        self.assertIsNone(find_period('Compare December and November sales', NEW_YEAR))

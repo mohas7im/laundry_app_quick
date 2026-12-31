@@ -13,7 +13,7 @@ from .whats_new import news_for
 TOPICS = {
     'money': ('money_due', 'money_due_by_customer'),
     'orders': ('orders_backlog', 'find_orders', 'order_detail'),
-    'sales': ('sales_summary', 'sales_trend'),
+    'sales': ('sales_summary', 'sales_trend', 'period_report'),
     'customers': ('customers_summary', 'lapsed_customers', 'top_customers', 'find_customers', 'customer_profile'),
 }
 TOPIC_NAMES = {'money': 'collections', 'orders': 'orders', 'sales': 'sales', 'customers': 'customers'}
