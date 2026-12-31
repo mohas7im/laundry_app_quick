@@ -119,7 +119,7 @@ def write_statement(report: dict) -> tuple[str, list[dict]]:
             {'label': 'Still to collect', 'value': aed(report['still_unpaid']),
              'detail': f"{report['unpaid_orders']} orders"},
             {'label': 'Average order', 'value': aed(report['average_order'])},
-            {'label': 'Customers', 'value': str(report['customers']), 'detail': f"{report['new_customers']} new"},
+            {'label': 'Customers', 'value': str(report['customers']), 'detail': f"{report['new_customers']} newly registered"},
         ]}]
     if 1 < len(report['daily']) <= 31:
         blocks.append({'type': 'chart', 'kind': 'bar', 'title': 'Sales day by day', 'unit': 'AED', 'points': [
@@ -137,7 +137,7 @@ def write_statement(report: dict) -> tuple[str, list[dict]]:
                            [row['type'], str(row['orders']), aed(row['sales']), aed(row['still_unpaid'])]
                            for row in report['customer_types']]})
     if report['services']:
-        blocks.append({'type': 'table', 'title': 'Services', 'columns': ['Service', 'Orders', 'Sales'], 'rows': [
+        blocks.append({'type': 'table', 'title': 'Services, before discounts', 'columns': ['Service', 'Orders', 'Sales'], 'rows': [
             [row['name'], str(row['orders']), aed(row['sales'])] for row in report['services']]})
     blocks.append({'type': 'table', 'title': 'Top customers', 'columns': ['Customer', 'Orders', 'Sales', 'Still to collect'],
                    'rows': [[row['name'], str(row['orders']), aed(row['sales']), aed(row['still_unpaid'])]
@@ -156,7 +156,7 @@ def write_statement(report: dict) -> tuple[str, list[dict]]:
                  'Work out my profit. I will tell you the rent and salaries.']
     blocks += [{'type': 'follow_up_questions', 'items': questions}, {'type': 'data_source', 'period': title}]
     lines = [opening, '', f"- Average order: **{aed(report['average_order'])}**",
-             f"- Customers: **{report['customers']}** ({report['new_customers']} new)",
+             f"- Customers: **{report['customers']}** ({report['new_customers']} newly registered in the software)",
              f"- Money received on these dates: **{aed(received['total'])}**"]
     if report['best_day'] and first != last:
         lines.append(f"- Best day: **{_day(report['best_day']['date'])}**, {aed(report['best_day']['sales'])}")
