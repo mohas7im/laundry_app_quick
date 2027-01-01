@@ -28,7 +28,8 @@ MALAYALAM_MODE = (
     'names and fixed values of the blocks in English.'
 )
 MALAYALAM_TALK = (
-    ' This is spoken: use Malayalam letters only, also for names and English words, say ദിർഹം, and stay under 30 words.'
+    ' This is spoken: use Malayalam letters only. Write every customer name and English word in Malayalam letters too '
+    '(asif villa 19 becomes ആസിഫ് വില്ല 19). Say ദിർഹം, and stay under 30 words.'
 )
 FOOTER = re.compile(r'\n\s*\W*(?:source|data)\b[^\n]*:.*\Z', re.I | re.S)
 
