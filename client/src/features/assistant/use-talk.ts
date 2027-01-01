@@ -10,7 +10,8 @@ export type TalkState = "off" | "starting" | "listening" | "hearing" | "thinking
 type Ask = (question: string, signal: AbortSignal, onText: (text: string) => void) => Promise<string>
 
 const RATE = 16_000
-const QUIET_MS = 750        // this long without speech: he finished
+const QUIET_MS = 1_100      // this long without speech: he finished
+const GO_ON_MS = 3_500      // his sentence stopped halfway: this long to finish it
 const LONGEST_MS = 30_000
 const SHORTEST_MS = 280
 const AWAY_MS = 90_000      // nobody spoke: hang up, so the microphone is never left on
@@ -27,6 +28,10 @@ type Call = {
   source?: AudioBufferSourceNode
   frame: number
   turns: number
+  talking: boolean
+  /** The first half of a sentence he has not finished yet. */
+  held: string
+  goOn: number
 }
 
 function wav(chunks: Float32Array[], rate: number): Blob {
@@ -50,6 +55,11 @@ function wav(chunks: Float32Array[], rate: number): Blob {
     view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sum / (to - from))) * 32767, true)
   }
   return new Blob([view], { type: "audio/wav" })
+}
+
+/** "I want to add a new option in our": he is looking for the next word. */
+function unfinished(text: string): boolean {
+  return !/[.?!]$/.test(text) || /\b(a|an|the|our|my|your|in|on|at|of|for|to|from|with|and|or|but|so|because|if|i|is|are|was|want|need|plan)[.,]*$/i.test(text)
 }
 
 /** Whole sentences in `text` from `start`; the unfinished end only when `all`. */
@@ -83,6 +93,7 @@ export function useTalk(ask: Ask) {
     setState("off")
     if (!call) return
     call.abort.abort()
+    window.clearTimeout(call.goOn)
     call.turn?.abort()
     cancelAnimationFrame(call.frame)
     call.input.onaudioprocess = null
@@ -142,7 +153,9 @@ export function useTalk(ask: Ask) {
     })
   }
 
-  async function answer(call: Call, recording: Blob) {
+  /** Without a recording: answer the half sentence that he did not finish. */
+  async function answer(call: Call, recording?: Blob) {
+    window.clearTimeout(call.goOn)
     const turn = new AbortController()
     call.turn = turn
     const { signal } = turn
@@ -150,9 +163,29 @@ export function useTalk(ask: Ask) {
     setError("")
     let wait = 0
     try {
-      const { text: question } = await assistantApi.hear(recording, signal)
-      if (signal.aborted) return
-      if (!/\p{L}{2}/u.test(question)) return listen(call)
+      let question = call.held
+      call.held = ""
+      if (recording) {
+        const { text } = await assistantApi.hear(recording, signal)
+        if (signal.aborted) return
+        if (/\p{L}{2}/u.test(text)) {
+          const first = !question
+          question = `${question} ${text}`.trim()
+          if (first && unfinished(text)) {
+            call.held = question
+            setHeard(question + " …")
+            setSpoken("")
+            listen(call)
+            call.goOn = window.setTimeout(() => {
+              if (active.current !== call || call.talking || !listening.current) return
+              listening.current = false
+              void answer(call)
+            }, GO_ON_MS)
+            return
+          }
+        }
+        if (!question) return listen(call)
+      }
       setHeard(question)
       setSpoken("")
       setState("thinking")
@@ -206,6 +239,7 @@ export function useTalk(ask: Ask) {
     const call = active.current
     if (!call || listening.current) return
     call.turn?.abort()
+    call.held = ""
     listen(call)
   }
 
@@ -237,14 +271,14 @@ export function useTalk(ask: Ask) {
     output.connect(context.destination)
     context.createMediaStreamSource(stream).connect(input)
     input.connect(context.destination)  // It only runs when connected; it writes silence.
-    const call: Call = { abort: new AbortController(), context, stream, input, output, lines: new Map(), frame: 0, turns: 0 }
+    const call: Call = { abort: new AbortController(), context, stream, input, output, lines: new Map(), frame: 0, turns: 0, talking: false, held: "", goOn: 0 }
     active.current = call
     void prepare(call)
 
     const block = 2048 / context.sampleRate * 1000
-    let noise = .004, loud = 0, quiet = 0, length = 0, away = 0, talking = false
+    let noise = .004, loud = 0, quiet = 0, length = 0, away = 0
     let kept: Float32Array[] = []
-    const reset = () => { loud = quiet = length = 0; talking = false; kept = [] }
+    const reset = () => { loud = quiet = length = 0; call.talking = false; kept = [] }
     input.onaudioprocess = ({ inputBuffer }) => {
       if (!listening.current) { if (kept.length) reset(); return }
       const samples = inputBuffer.getChannelData(0)
@@ -253,13 +287,13 @@ export function useTalk(ask: Ask) {
       const level = Math.sqrt(sum / samples.length)
       face.current?.style.setProperty("--level", String(Math.min(1, level * 9)))
       const speech = level > Math.max(.011, noise * 3)
-      if (!speech && !talking) noise = noise * .95 + level * .05
+      if (!speech && !call.talking) noise = noise * .95 + level * .05
       kept.push(samples.slice())
-      if (!talking) {
+      if (!call.talking) {
         loud = speech ? loud + block : 0
         away += block
         if (kept.length > 400 / block) kept.shift()  // what he said just before we noticed
-        if (loud > 110) { talking = true; length = loud; away = 0 }
+        if (loud > 110) { call.talking = true; length = loud; away = 0 }
         if (away > AWAY_MS) stop()
         return
       }

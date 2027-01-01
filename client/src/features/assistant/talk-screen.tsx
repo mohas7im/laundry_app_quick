@@ -24,9 +24,9 @@ export function TalkScreen({ state, mood, heard, spoken, error, face, interrupt,
       <Robot size={230} mood={resting ? mood : faces[state]} onClick={interrupt}
         label={state === "speaking" || state === "thinking" ? "Stop and listen to me" : "Comfort Assistant"} />
     </div>
-    <p className="assistant-talk-title" role="status">{titles[state]}</p>
+    <p className="assistant-talk-title" role="status">{state === "listening" && heard.endsWith("…") ? "Go on, Boss" : titles[state]}</p>
     {heard && <p className="assistant-talk-heard">“{heard}”</p>}
-    <p className="assistant-talk-spoken" aria-live="polite">{error || spoken || (state === "listening" ? "Ask me about sales, money, orders or customers." : "")}</p>
+    <p className="assistant-talk-spoken" aria-live="polite">{error || spoken || (state === "listening" && !heard ? "Ask me about sales, money, orders or customers." : "")}</p>
     <div className="assistant-talk-actions">
       <Button type="button" variant="outline" onClick={close}><Keyboard aria-hidden="true" />See it in chat</Button>
       <Button type="button" className="assistant-talk-end" onClick={close}><PhoneOff aria-hidden="true" />End</Button>
