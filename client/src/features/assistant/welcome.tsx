@@ -2,9 +2,9 @@ import { useEffect, useState } from "react"
 import { Clock3, CreditCard, Lightbulb, TrendingDown } from "lucide-react"
 
 import { shopDateFormat } from "@/lib/format"
-import type { Mood, WelcomeData } from "./api"
+import type { WelcomeData } from "./api"
 import { WhatsNew } from "./whats-new"
-import { Robot } from "./robot"
+import { Robot, type RobotMood } from "./robot"
 
 const tiles = { money: CreditCard, orders: Clock3, sales: TrendingDown, customers: Lightbulb }
 const date = shopDateFormat({ weekday: "short", day: "numeric", month: "short" })
@@ -28,7 +28,7 @@ function TypedLine({ text }: { text: string }) {
 }
 
 export function Welcome({ reading, gaze, mood, send, data, retry, failed, resumed }: {
-  reading: boolean; gaze: number; mood?: Mood; send: (prompt: string) => void; data?: WelcomeData
+  reading: boolean; gaze: number; mood?: RobotMood; send: (prompt: string) => void; data?: WelcomeData
   retry: () => void; failed: boolean; resumed?: () => void
 }) {
   const [opened] = useState(() => {
@@ -55,7 +55,7 @@ export function Welcome({ reading, gaze, mood, send, data, retry, failed, resume
         <strong>{greeting.replace(/\.$/, "")} 👋</strong>
         {reading ? <span>I am listening. Take your time.</span> : <TypedLine key={smallTalk} text={smallTalk} />}
       </div>
-      <Robot mood={reading ? "reading" : mood ?? "idle"} gaze={gaze} />
+      <Robot mood={reading ? "reading" : mood ?? (h < 5 ? "sleepy" : "idle")} gaze={gaze} />
       <h1 id="owner-title">What shall we look at, Boss?</h1>
       <p>Sales, money, customers or a fresh idea. Ask me like you would ask a friend.</p>
     </div>

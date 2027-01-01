@@ -264,6 +264,9 @@ class BusinessReadTests(Base):
         self.assertEqual((report['cancelled_orders'], report['returning_customers']), (1, 1))
         self.assertEqual(report['money_received']['total'], '20.00')
         self.assertEqual(report['money_received']['by_method'], [{'method': 'Card', 'amount': '20.00'}])
+        self.assertEqual(report['money_received']['for_orders_from_before_these_dates'], '0.00')
+        day_after = self.read('period_report', {'from_date': '2026-12-08', 'to_date': '2026-12-08'})
+        self.assertEqual(day_after['money_received']['for_orders_from_before_these_dates'], '20.00')
         self.assertEqual(sum(week['orders'] for week in report['weekly']), 2)
         self.assertEqual((report['previous']['from'], report['previous']['sales']), ('2026-11-22', '0.00'))
         self.assertEqual(self.read('period_report', {'from_date': '2026-12-01', 'to_date': '2026-12-31'}, scope='')['sales'],

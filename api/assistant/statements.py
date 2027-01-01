@@ -89,6 +89,18 @@ def label(first: date, last: date) -> str:
     return f'{first.day} {first:%b} to {last.day} {last:%b %Y}'
 
 
+def spoken_statement(report: dict) -> str:
+    """The same statement in the few words Boss wants to hear. The details are on the screen."""
+    title = label(date.fromisoformat(report['from']), date.fromisoformat(report['to']))
+    if not report['orders']:
+        return f'Boss, there are no orders in the software for {title}.'
+    text = f"{title}, Boss. {aed(report['sales'])} in sales from {report['orders']} orders."
+    if not Decimal(report['still_unpaid']):
+        return text + ' All of it is paid.'
+    return (text + f" {aed(report['paid'])} is paid, and {aed(report['still_unpaid'])} is still to collect. "
+            'Shall I tell you who still has to pay?')
+
+
 def write_statement(report: dict) -> tuple[str, list[dict]]:
     """(Markdown answer, screen blocks). Every figure comes from the report."""
     first, last = date.fromisoformat(report['from']), date.fromisoformat(report['to'])

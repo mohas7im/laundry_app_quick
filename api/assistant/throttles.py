@@ -27,6 +27,16 @@ class ChatThrottle(OwnerRequestThrottle):
     rate = '10/min'
 
 
+class ChatStreamThrottle(OwnerRequestThrottle):
+    scope = 'chat_stream'  # Talking sends many short questions.
+    rate = '30/min'
+
+
+class TalkThrottle(OwnerRequestThrottle):
+    scope = 'talk'
+    rate = '200/min'
+
+
 class ToolThrottle(OwnerRequestThrottle):
     scope = 'tool'
     rate = '60/min'

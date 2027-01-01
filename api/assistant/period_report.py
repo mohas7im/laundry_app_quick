@@ -95,9 +95,11 @@ def period_report(metrics: Metrics, from_date: str, to_date: str) -> dict:
     began = metrics.orders.aggregate(day=Min('created_at'))['day']
     began = timezone.localdate(began) if began else None
 
-    payments = (Payment.objects.filter(order__in=metrics.all_orders, created_at__gte=start, created_at__lt=end,
-                                       created_at__lte=metrics.now)
-                .values('method').annotate(taken=Sum('amount', filter=Q(kind=Payment.Kind.PAYMENT)),
+    taken_in = Payment.objects.filter(order__in=metrics.all_orders, created_at__gte=start, created_at__lt=end,
+                                      created_at__lte=metrics.now)
+    older = {row['kind']: row['amount'] for row in taken_in.filter(order__created_at__lt=start)
+             .values('kind').annotate(amount=Sum('amount')).order_by('kind')}
+    payments = (taken_in.values('method').annotate(taken=Sum('amount', filter=Q(kind=Payment.Kind.PAYMENT)),
                                            refunded=Sum('amount', filter=Q(kind=Payment.Kind.REFUND)))
                 .order_by('method'))
     received = [(METHODS.get(row['method'], row['method']), (row['taken'] or ZERO) - (row['refunded'] or ZERO))
@@ -129,7 +131,9 @@ def period_report(metrics: Metrics, from_date: str, to_date: str) -> dict:
         'returning_customers': metrics.orders.filter(created_at__lt=start, customer_id__in=served)
         .values('customer_id').distinct().count(),
         'money_received': {
-            'basis': 'Payments taken on these dates, also for older orders, after refunds.',
+            'basis': 'Payments taken on these dates, after refunds.',
+            'for_orders_from_before_these_dates': money(older.get(Payment.Kind.PAYMENT, ZERO)
+                                                        - older.get(Payment.Kind.REFUND, ZERO)),
             'total': money(sum((amount for _, amount in received), ZERO)),
             'by_method': [{'method': method, 'amount': money(amount)} for method, amount in received]},
         'services': [{'name': row['service_name'], 'sales': money(row['amount']), 'orders': row['orders']}

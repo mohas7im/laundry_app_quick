@@ -1,8 +1,14 @@
+import json
+import logging
+from collections.abc import Iterator
+
 from django.db import transaction
+from django.http import HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.exceptions import Throttled
+from rest_framework.exceptions import Throttled, ValidationError
+from rest_framework.parsers import BaseParser
 from rest_framework.views import APIView
 
 from accounts.access import IsOwner
@@ -11,7 +17,7 @@ from common.results import BaseResult, ErrorCode
 from reports.owner_views import _branch_id
 
 from .budget import VOICE_BUDGET_MESSAGE, record_voice_usage
-from .chat import answer, past_report, statement
+from .chat import answer, answer_events, past_report, statement
 from .config import AssistantUnavailable, env_value
 from .conversations import context_for, conversations_for, save_turn
 from .memory import memory_summary
@@ -19,9 +25,13 @@ from .models import BusinessFact, Conversation, IdeaDraft
 from .onboarding import confirm_fact
 from .realtime import start_voice, voice_lease, voice_tool
 from .records import FactSerializer, IdeaSerializer, share_idea
-from .throttles import ChatThrottle, ShareThrottle, ToolThrottle
+from .talk import MALAYALAM, SAY_LIMIT, hear, say, talk_enabled
+from .throttles import ChatStreamThrottle, ChatThrottle, ShareThrottle, TalkThrottle, ToolThrottle
 from .tools import Metrics, Scope, run_tool
 from .welcome import welcome_for
+
+
+logger = logging.getLogger(__name__)
 
 
 class OwnerAssistantView(APIView):
@@ -56,6 +66,7 @@ class ChatInput(serializers.Serializer):
     deep = serializers.BooleanField(default=False)
     structured = serializers.BooleanField(default=False)
     plan_b = serializers.BooleanField(default=False)
+    talk = serializers.BooleanField(default=False)
     history = Turn(many=True, max_length=12, default=list)
     conversation_id = serializers.UUIDField(required=False, allow_null=True)
     quick = serializers.ChoiceField(choices=('sales', 'sales_today', 'money', 'attention', 'overdue', 'unpaid'), required=False)
@@ -84,19 +95,86 @@ class ChatView(OwnerAssistantView):
         history = context_for(conversation) if 'conversation_id' in data else data['history']
         coverage = scope.coverage(sent)
         plain = data['structured'] and not data['deep'] and 'quick' not in data
-        result = statement(request.user, scope, data['question'], coverage) if plain else None
-        if result is None:
-            result = answer(request.user, scope, data['question'], coverage, deep=data['deep'],
-                            history=history, structured=data['structured'],
-                            prefetch=QUICK_TOOLS.get(data.get('quick')) or past_report(data['question']),
-                            memory=memory_summary(request.user) if data['plan_b'] else None)
-        if data['plan_b']:
-            result['data_source'] = 'live' if env_value('ASSISTANT_DATA_SOURCE', 'test').lower() == 'live' else 'test'
-        if 'conversation_id' in data:
-            result['conversation_id'] = str(save_turn(
-                request.user, scope.branch_id, conversation, data['question'], sent, result,
-            ))
-        return BaseResult.ok(result).to_response()
+        options = dict(deep=data['deep'], history=history, structured=data['structured'],
+                       prefetch=QUICK_TOOLS.get(data.get('quick')) or past_report(data['question']),
+                       memory=memory_summary(request.user) if data['plan_b'] else None)
+
+        def finish(result: dict) -> dict:
+            if data['plan_b']:
+                result['data_source'] = ('live' if env_value('ASSISTANT_DATA_SOURCE', 'test').lower() == 'live'
+                                         else 'test')
+            if 'conversation_id' in data:
+                result['conversation_id'] = str(save_turn(
+                    request.user, scope.branch_id, conversation, data['question'], sent, result,
+                ))
+            return result
+
+        ready = statement(request.user, scope, data['question'], coverage, data['talk']) if plain and not MALAYALAM.search(data['question']) else None
+        return self.reply(request, scope, data, coverage, ready, options, finish)
+
+    def reply(self, request, scope, data, coverage, ready, options, finish):
+        result = ready or answer(request.user, scope, data['question'], coverage, **options)
+        return BaseResult.ok(finish(result)).to_response()
+
+
+class ChatStreamView(ChatView):
+    """The same chat, sent while it is written: {"text"}, {"reset"}, then {"result"} or {"error"}."""
+
+    throttle_classes = (ChatStreamThrottle,)
+
+    def reply(self, request, scope, data, coverage, ready, options, finish):
+        def events() -> Iterator[dict]:
+            result = ready or (yield from answer_events(request.user, scope, data['question'], coverage, **options,
+                                                        talk=data['talk'], stream=True))
+            yield {'result': finish(result)}
+
+        def body() -> Iterator[str]:
+            yield ': hello\n\n'  # Opens the stream at once, before the first look-up.
+            try:
+                for event in events():
+                    yield f'data: {json.dumps(event, ensure_ascii=False)}\n\n'
+            except AssistantUnavailable as exc:
+                yield f'data: {json.dumps({"error": str(exc)}, ensure_ascii=False)}\n\n'
+            except Exception:
+                logger.exception('Assistant stream failed')
+                yield f'data: {json.dumps({"error": str(AssistantUnavailable())}, ensure_ascii=False)}\n\n'
+
+        response = StreamingHttpResponse(body(), content_type='text/event-stream; charset=utf-8')
+        response['X-Accel-Buffering'] = 'no'  # nginx passes every event on immediately
+        return response
+
+
+class WavParser(BaseParser):
+    media_type = 'audio/wav'
+
+    def parse(self, stream, media_type=None, parser_context=None) -> bytes:
+        return stream.read(MAX_RECORDING + 1)
+
+
+MAX_RECORDING = 1_200_000  # about 35 seconds at 16 kHz
+
+
+class HearView(OwnerAssistantView):
+    throttle_classes = (TalkThrottle,)
+    parser_classes = (WavParser,)
+
+    def post(self, request):
+        audio = request.data
+        if not isinstance(audio, bytes) or not audio.startswith(b'RIFF') or len(audio) > MAX_RECORDING:
+            raise ValidationError('Send a WAV recording of at most 35 seconds.')
+        language = 'ml' if request.query_params.get('lang') == 'ml' else 'en'
+        return BaseResult.ok({'text': hear(audio, language)}).to_response()
+
+
+class SayInput(serializers.Serializer):
+    text = serializers.CharField(max_length=SAY_LIMIT)
+
+
+class SayView(OwnerAssistantView):
+    throttle_classes = (TalkThrottle,)
+
+    def post(self, request):
+        return HttpResponse(say(validated(SayInput, request)['text']), content_type='audio/mpeg')
 
 
 class WelcomeView(OwnerAssistantView):
@@ -104,7 +182,7 @@ class WelcomeView(OwnerAssistantView):
 
     def get(self, request):
         metrics = Metrics(Scope(_branch_id(request)), timezone.localtime())
-        return BaseResult.ok(welcome_for(request.user, metrics)).to_response()
+        return BaseResult.ok({**welcome_for(request.user, metrics), 'talk': talk_enabled()}).to_response()
 
 
 class SdpInput(serializers.Serializer):

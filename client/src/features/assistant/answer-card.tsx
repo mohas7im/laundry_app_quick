@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { shopDateFormat } from "@/lib/format"
 import type { Answer, Quick } from "./api"
 import { Prose, ResponseBlock, type Action } from "./blocks"
+import { RobotAvatar } from "./robot"
 import { SalesChart, Source } from "./sales-chart"
 
 const clock = shopDateFormat({ hour: "2-digit", minute: "2-digit", hour12: false })
@@ -29,6 +30,7 @@ export function AnswerCard({ result, send, useInIdea, openMemory, busy }: {
   const [copyStatus, setCopyStatus] = useState("")
   const blocks = result.blocks ?? []
   const hasReport = Boolean(result.checked_data || result.charts.length || blocks.length)
+  const isRequest = result.answer.includes("New in the app:")
   const buttons = [...new Set(blocks.flatMap((block) => block.type === "action_buttons" ? block.items : []))]
   const followUps = [...new Set(blocks.flatMap((block) => block.type === "follow_up_questions" ? block.items : []))]
   const period = blocks.find((block) => block.type === "data_source")?.period
@@ -43,11 +45,12 @@ export function AnswerCard({ result, send, useInIdea, openMemory, busy }: {
   }
 
   return <>
+    <RobotAvatar mood={result.mood} size={44} />
     <article className="assistant-bubble assistant-report">
       {blocks.length ? blocks.map((block, index) => <ResponseBlock key={index} block={block} />) : <Prose text={result.answer} />}
       {result.charts.map((series, index) => <SalesChart key={index} chart={series} dataSource={result.data_source}
         showSource={series.as_of !== result.as_of || series.coverage.join() !== result.coverage.join()} />)}
-      {(hasReport || result.memory_pending) && <div className="assistant-controls assistant-answer-actions">
+      {(hasReport || isRequest || result.memory_pending) && <div className="assistant-controls assistant-answer-actions">
         {buttons.map((action, index) => {
           const { label, prompt, Icon, quick } = actions[action]
           return <Button key={action} className={index ? "assistant-secondary" : "assistant-primary"}
@@ -59,7 +62,7 @@ export function AnswerCard({ result, send, useInIdea, openMemory, busy }: {
         })}
         {blocks.length > 0 && <Button variant="ghost" aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}>{expanded ? "Hide full answer" : "Full answer"}</Button>}
-        {hasReport && <Button variant="ghost" onClick={useInIdea}><Lightbulb aria-hidden="true" />Use in an idea</Button>}
+        {(hasReport || isRequest) && <Button variant="ghost" onClick={useInIdea}><Lightbulb aria-hidden="true" />Use in an idea</Button>}
         {result.memory_pending && <Button variant="outline" onClick={openMemory}>Review what I learned</Button>}
       </div>}
       {expanded && <Prose text={result.answer} />}

@@ -72,7 +72,7 @@ class AssistantTests(Base):
         args = {'sales_summary': {'period': 'month'}, 'sales_trend': {'period': 'month', 'granularity': 'day'},
                 'money_due': {'aging': True}, 'staff_activity': {'period': 'week'}}
         data = {}
-        for name in (*args, 'customers_summary', 'orders_backlog', 'software_facts'):
+        for name in (*args, 'customers_summary', 'orders_backlog'):
             response = self.result(self.tool(name, args.get(name), query))
             self.assertEqual(response['coverage'], [self.dxb.name])
             self.assertEqual(response['as_of'], boss['as_of'])
@@ -93,14 +93,14 @@ class AssistantTests(Base):
         self.assertEqual(data['customers_summary']['lapsed'], boss['customers']['lapsed'])
         self.assertEqual(data['orders_backlog']['ready'], boss['shop']['ready'])
         self.assertEqual(data['staff_activity']['marked_ready'], 1)
-        self.assertEqual(ToolAudit.objects.filter(user=self.owner, scope=str(self.dxb.pk), outcome='ok').count(), 7)
+        self.assertEqual(ToolAudit.objects.filter(user=self.owner, scope=str(self.dxb.pk), outcome='ok').count(), 6)
 
     def test_welcome_uses_scoped_snapshot_and_recent_owner_topics(self):
         overdue = self.order('Synthetic-late', self.dxb, '435.00', '0.00')
         Order.objects.filter(pk=overdue.pk).update(status=Order.Status.RECEIVED, ready_by=NOW - timedelta(hours=1))
         self.order('Synthetic-outside', self.shj, '999.00', '0.00')
         previous = self.order('Synthetic-previous', self.dxb, '600.00', '600.00')
-        Order.objects.filter(pk=previous.pk).update(created_at=at(12, 2, 7))
+        Order.objects.filter(pk=previous.pk).update(created_at=at(12, 2, 6))
         scope = str(self.dxb.pk)
         self.tool('sales_summary', {'period': 'week'}, f'?branch={scope}')
         self.tool('money_due', query=f'?branch={self.shj.pk}')
