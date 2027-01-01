@@ -91,6 +91,19 @@ class TalkTests(Base):
         self.assertNotIn(DIVIDER.strip(), payload['system'])
 
     @patch('assistant.chat.post_events')
+    def test_thinking_goes_back_unchanged(self, provider):
+        def thinks():
+            yield from stream(('money_due', {'aging': False}), stop='tool_use')
+            yield {'type': 'content_block_start', 'index': 5, 'content_block': {'type': 'thinking', 'thinking': '', 'signature': ''}}
+            for delta in ({'type': 'thinking_delta', 'thinking': 'Look '}, {'type': 'thinking_delta', 'thinking': 'first.'},
+                          {'type': 'signature_delta', 'signature': 'signed'}):
+                yield {'type': 'content_block_delta', 'index': 5, 'delta': delta}
+        provider.side_effect = [thinks(), stream('Here is my advice, Boss.')]
+        self.ask(question='Why was last week slow?')
+        self.assertIn({'type': 'thinking', 'thinking': 'Look first.', 'signature': 'signed'},
+                      provider.call_args.args[2]['messages'][-2]['content'])
+
+    @patch('assistant.chat.post_events')
     def test_spoken_statement_needs_no_model(self, provider):
         event, = self.ask(question='December statement', talk=True)
         provider.assert_not_called()

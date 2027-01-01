@@ -84,6 +84,9 @@ def claude_stream(user, key: str, payload: dict, deadline: float) -> Iterator[st
                     if delta['type'] == 'text_delta':
                         block['text'] = block.get('text', '') + delta['text']
                         yield delta['text']
+                    elif delta['type'] in ('thinking_delta', 'signature_delta'):  # It must be sent back unchanged.
+                        part = delta['type'].removesuffix('_delta')
+                        block[part] = block.get(part, '') + delta[part]
                     elif delta['type'] == 'input_json_delta':
                         arguments[event['index']] = arguments.get(event['index'], '') + delta['partial_json']
                 case 'message_delta':
