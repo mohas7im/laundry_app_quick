@@ -6,6 +6,15 @@ SHOWN_DAYS = 21
 # Newest first. `text` says what it is and where to find it; `link` is a page of the full software.
 NEWS = [
     {
+        'id': 'talk-2027-01',
+        'date': date(2027, 1, 1),
+        'title': 'You can talk to me now',
+        'text': 'Tap the microphone, Boss, and just speak. I answer aloud when you stop. '
+                'Written answers also start much sooner now.',
+        'link': '/owner#assistant',
+        'link_label': 'Talk to me',
+    },
+    {
         'id': 'customer-window-2026-12',
         'date': date(2026, 12, 30),
         'title': 'Everything about a customer in one tap',

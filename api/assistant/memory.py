@@ -45,6 +45,14 @@ MEMORY_TOOL = {
 }
 
 
+def mood_of(mood: str, blocks: list[dict]) -> str:
+    """The face for an answer: what the model noticed about Boss, otherwise what the answer itself says."""
+    tones = {block.get('tone') for block in blocks}
+    if mood != 'neutral' or not tones & {'warning', 'success'}:
+        return mood
+    return 'concerned' if 'warning' in tones else 'happy'
+
+
 def safe_memory_text(text: str) -> str:
     if PRIVATE.search(text):
         raise serializers.ValidationError('Leave passwords, contact details and other sensitive information out of memory.')

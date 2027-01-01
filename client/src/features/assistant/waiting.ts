@@ -1,0 +1,51 @@
+/** What the assistant says and asks at once, while the real answer is being prepared. No model call, so no waiting. */
+export type SmallQuestion = { ask: string; choices: { label: string; prompt?: string }[] }
+type Topic = { match: RegExp; lines: string[]; small?: SmallQuestion }
+
+const no = { label: "No, just this" }
+const topics: Topic[] = [
+  {
+    match: /\b(unpaid|due|owe|owes|pay|paid|money|collect|pending|balance)\b/i,
+    lines: ["Checking who still has to pay, Boss.", "Looking at the open bills, Boss."],
+    small: { ask: "Shall I also write a friendly reminder for them?", choices: [
+      { label: "Yes, write one", prompt: "Write a short, friendly payment reminder I can send to these customers." }, no] },
+  },
+  {
+    match: /\b(late|overdue|ready|production|pickup|collection|deliver\w*)\b/i,
+    lines: ["Walking through the open orders, Boss.", "Checking the racks, Boss."],
+    small: { ask: "Do you also want to know why they are late?", choices: [
+      { label: "Yes, tell me why", prompt: "What does the history tell us about why these orders are late?" }, no] },
+  },
+  {
+    match: /\b(customers?|clients?|lapsed|new people)\b/i,
+    lines: ["Looking through the customers, Boss.", "Let me see who came, Boss."],
+    small: { ask: "Shall I also find the ones who stopped coming?", choices: [
+      { label: "Yes, find them", prompt: "Which customers stopped coming, and how do we win them back?" }, no] },
+  },
+  {
+    match: /\b(staff|cashier|team|employees?)\b/i,
+    lines: ["Checking the team's work, Boss."],
+    small: { ask: "This week, or the whole last month?", choices: [
+      { label: "Last month too", prompt: "And how did each staff member do last month?" }, { label: "This week is fine" }] },
+  },
+  {
+    match: /\b(sales?|today|yesterday|week|month|revenue|statement|report)\b/i,
+    lines: ["Adding up the sales, Boss.", "Opening the books, Boss."],
+    small: { ask: "Shall I compare it with the period before too?", choices: [
+      { label: "Yes, compare", prompt: "Compare that with the period before. What changed?" }, no] },
+  },
+  {
+    match: /\b(profit|cost|rent|salar\w+|expenses?|break.?even)\b/i,
+    lines: ["Let me work on that, Boss."],
+  },
+]
+const general = ["Let me look, Boss.", "One moment, Boss.", "Good question. Let me check."]
+
+export function waitingFor(question: string, turn: number): { line: string; small?: SmallQuestion } {
+  const topic = topics.find(({ match }) => match.test(question))
+  const lines = topic?.lines ?? general
+  return { line: lines[turn % lines.length], small: topic?.small }
+}
+
+/** Every line above, so that the voice can have them ready before they are needed. */
+export const allLines = [...general, ...topics.flatMap(({ lines }) => lines)]

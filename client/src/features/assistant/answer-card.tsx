@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { shopDateFormat } from "@/lib/format"
 import type { Answer, Quick } from "./api"
 import { Prose, ResponseBlock, type Action } from "./blocks"
+import { RobotAvatar } from "./robot"
 import { SalesChart, Source } from "./sales-chart"
 
 const clock = shopDateFormat({ hour: "2-digit", minute: "2-digit", hour12: false })
@@ -43,6 +44,7 @@ export function AnswerCard({ result, send, useInIdea, openMemory, busy }: {
   }
 
   return <>
+    <RobotAvatar mood={result.mood} size={44} />
     <article className="assistant-bubble assistant-report">
       {blocks.length ? blocks.map((block, index) => <ResponseBlock key={index} block={block} />) : <Prose text={result.answer} />}
       {result.charts.map((series, index) => <SalesChart key={index} chart={series} dataSource={result.data_source}

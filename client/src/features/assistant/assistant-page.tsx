@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
-import { ArrowUp, ChevronLeft, SquarePen } from "lucide-react"
+import { ArrowUp, ChevronLeft, Mic, SquarePen } from "lucide-react"
 import { isAxiosError } from "axios"
 
 import { Button } from "@/components/ui/button"
 import { shopDateFormat } from "@/lib/format"
 import { getApiErrorMessage } from "@/lib/api/errors"
-import { assistantApi, type ChatTurn, type FactProposal, type Quick, type WelcomeData } from "./api"
+import { assistantApi, AssistantError, type ChatTurn, type FactProposal, type Quick, type WelcomeData } from "./api"
 import { FactConfirmation, Facts, Ideas } from "./records"
 import { AnswerCard, UserMessage } from "./answer-card"
 import { History } from "./history"
 import { MemoryPanel } from "./memory"
+import { Prose } from "./blocks"
 import { Robot, RobotAvatar } from "./robot"
+import { TalkScreen } from "./talk-screen"
+import { useTalk } from "./use-talk"
+import { waitingFor } from "./waiting"
 import { Welcome } from "./welcome"
 import "./assistant.css"
 
@@ -25,15 +29,20 @@ const shortcuts = [
 const day = shopDateFormat({ year: "numeric", month: "numeric", day: "numeric" })
 const displayDay = shopDateFormat({ day: "numeric", month: "short" })
 type Message = { question: string; sent: string }
+type Options = { quick?: Quick; talk?: boolean; signal?: AbortSignal; onText?: (text: string) => void }
 
 export function AssistantPage({ panel, open, menu, newChat }: {
   panel: AssistantPanel; open: (panel: AssistantPanel) => void; menu: ReactNode; newChat: () => void
 }) {
   const [question, setQuestion] = useState("")
   const [turns, setTurns] = useState<ChatTurn[]>([])
-  const [conversationId, setConversationId] = useState<string | null>(null)
+  const conversation = useRef<string | null>(null)
+  const mounted = useRef(true)
   const [pending, setPending] = useState<Message>()
   const [error, setError] = useState("")
+  const [writing, setWriting] = useState("")
+  const [chosen, setChosen] = useState("")
+  const next = useRef("")
   const [facts, setFacts] = useState<FactProposal[]>([])
   const [proposal, setProposal] = useState("")
   const [reading, setReading] = useState(false)
@@ -51,9 +60,13 @@ export function AssistantPage({ panel, open, menu, newChat }: {
   const coverage = last?.coverage ?? data?.coverage
   const branch = coverage?.length === 1 ? coverage[0] : "All branches"
 
-  useEffect(() => () => {
-    request.current?.abort()
-    window.clearTimeout(typingTimer.current)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      request.current?.abort()
+      window.clearTimeout(typingTimer.current)
+    }
   }, [])
   useEffect(() => {
     const controller = new AbortController()
@@ -68,7 +81,7 @@ export function AssistantPage({ panel, open, menu, newChat }: {
   }, [started, panel])
 
   const reopen = useCallback((id: string, savedTurns: ChatTurn[]) => {
-    setConversationId(id)
+    conversation.current = id
     setTurns(savedTurns)
     setFacts([])
     setQuestion("")
@@ -83,36 +96,69 @@ export function AssistantPage({ panel, open, menu, newChat }: {
     if (list && error) list.scrollTop = list.scrollHeight
   }, [turns, pending, error, panel, started])
 
-  async function send(prompt: string, quick?: Quick) {
-    const message = prompt.trim()
-    if (!message || request.current) return
+  const waiting = pending && waitingFor(pending.question, turns.length)
+
+  /** One question and its answer. Returns the answer, or throws. */
+  async function askOnce(message: string, { quick, talk, signal, onText }: Options) {
     const controller = new AbortController()
+    signal?.addEventListener("abort", () => controller.abort())
     request.current = controller
     const userMessage = { question: message, sent: new Date().toISOString() }
     setAway(false)
     setReading(false)
     if (quick) setQuickChoice(quick)
-    setQuestion("")
     setError("")
+    setWriting("")
+    setChosen("")
+    next.current = ""
     setPending(userMessage)
     try {
-      const result = await assistantApi.chat(message, conversationId, quick, controller.signal)
-      if (controller.signal.aborted) return
-      setConversationId(result.conversation_id)
+      const result = await assistantApi.chat(message, conversation.current, { quick, talk }, controller.signal, (text) => {
+        if (controller.signal.aborted) return
+        setWriting(text)
+        onText?.(text)
+      })
+      controller.signal.throwIfAborted()
+      conversation.current = result.conversation_id
       const proposals = result.fact_proposals ?? []
       setFacts((current) => [...current.filter(({ key }) => !proposals.some((fact) => fact.key === key)), ...proposals])
       setTurns((current) => [...current, { ...userMessage, result }])
-    } catch (reason) {
-      if (controller.signal.aborted) return
-      const fallback = "I couldn’t answer that, Boss. Give it another try in a moment."
-      const status = isAxiosError(reason) ? reason.response?.status : undefined
-      setError(status === 429 || status === 503 ? getApiErrorMessage(reason, fallback) : fallback)
-      setQuestion(message)
+      return result
     } finally {
-      request.current = null
-      if (!controller.signal.aborted) setPending(undefined)
+      if (request.current === controller) {
+        request.current = null
+        setPending(undefined)
+      }
     }
   }
+
+  async function send(prompt: string, quick?: Quick) {
+    let message = prompt.trim()
+    if (!message || request.current) return
+    setQuestion("")
+    let first = true
+    while (message) {
+      try {
+        await askOnce(message, { quick: first ? quick : undefined })
+      } catch (reason) {
+        if (!mounted.current) return
+        const fallback = "I couldn't answer that, Boss. Give it another try in a moment."
+        const status = isAxiosError(reason) ? reason.response?.status : undefined
+        setError(reason instanceof AssistantError ? reason.message
+          : status === 429 || status === 503 ? getApiErrorMessage(reason, fallback) : fallback)
+        setQuestion(message)
+        return
+      }
+      // He said yes to the small question while he waited: that answer comes next.
+      message = next.current
+      first = false
+    }
+  }
+
+  const talk = useTalk(async (question, signal, onText) => {
+    if (request.current) throw new AssistantError("One moment, Boss. I'm still writing in the chat.")
+    return (await askOnce(question, { talk: true, signal, onText })).answer
+  })
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -159,7 +205,16 @@ export function AssistantPage({ panel, open, menu, newChat }: {
               {turn.result ? <AnswerCard result={turn.result} send={(prompt, quick) => void send(prompt, quick)} busy={!!pending}
                 openMemory={() => open("memory")}
                 useInIdea={() => { setProposal(turn.result?.answer.slice(0, 3000) ?? ""); open("ideas") }} />
-                : <div className="assistant-typing" role="status"><Robot mood="thinking" /><p>Thinking<span>…</span></p></div>}
+                : <>
+                  <div className="assistant-typing" role="status"><Robot mood={writing ? "speaking" : "thinking"} />
+                    <p>{writing ? "Getting the details ready" : waiting?.line.replace(/\.$/, "")}<span>…</span></p></div>
+                  {writing && <div className="assistant-bubble assistant-writing"><Prose text={writing} /></div>}
+                  {waiting?.small && talk.state === "off" && <div className="assistant-small-question">
+                    <p>{chosen || waiting.small.ask}</p>
+                    {!chosen && waiting.small.choices.map(({ label, prompt }) => <Button key={label} type="button" variant="outline"
+                      onClick={() => { next.current = prompt ?? ""; setChosen(prompt ? "Good. I'll add that next." : "Okay, just this one.") }}>{label}</Button>)}
+                  </div>}
+                </>}
             </div>
           })}
           {facts.map((fact) => <FactConfirmation key={fact.confirmation} fact={fact}
@@ -189,10 +244,15 @@ export function AssistantPage({ panel, open, menu, newChat }: {
             const input = event.currentTarget
             setGaze(input.value.length ? -5 + 10 * (input.selectionStart ?? 0) / input.value.length : 0)
           }} />
-        <Button className="assistant-send" type="submit" size="icon" aria-label="Send message" disabled={!!pending || !question.trim()}>
+        {data?.talk && !question.trim() ? <Button className="assistant-send" type="button" size="icon" aria-label="Talk to me"
+          disabled={!!pending} onClick={() => void talk.start()}>
+          <Mic aria-hidden="true" />
+        </Button> : <Button className="assistant-send" type="submit" size="icon" aria-label="Send message" disabled={!!pending || !question.trim()}>
           <ArrowUp aria-hidden="true" />
-        </Button>
+        </Button>}
       </form>
+      {talk.state === "off" && talk.error && <p className="assistant-talk-error" role="alert">{talk.error}</p>}
+      {talk.state !== "off" && <TalkScreen {...talk} mood={last?.mood} close={talk.stop} />}
     </section>}
   </div>
 }
