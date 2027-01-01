@@ -5,6 +5,13 @@ type Topic = { match: RegExp; lines: string[]; small?: SmallQuestion }
 const no = { label: "No, just this" }
 const topics: Topic[] = [
   {
+    match: /\b(should (i|we)|advice|advise|ideas?|plan|grow\w*|improve|increase|how (can|do) (i|we)|more (sales|customers|orders))\b/i,
+    lines: ["Let me think about that properly, Boss.", "Good one, Boss. Give me a few seconds to think."],
+    small: { ask: "Ideas that cost nothing, or can we spend a little?", choices: [
+      { label: "Free ideas only", prompt: "Give me the best ideas that cost nothing." },
+      { label: "We can spend a little", prompt: "Give me the best ideas with a small budget." }] },
+  },
+  {
     match: /\b(unpaid|due|owe|owes|pay|paid|money|collect|pending|balance)\b/i,
     lines: ["Checking who still has to pay, Boss.", "Looking at the open bills, Boss."],
     small: { ask: "Shall I also write a friendly reminder for them?", choices: [
