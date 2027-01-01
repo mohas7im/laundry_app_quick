@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from .budget import cost, reserve, settle
-from .config import ANSWER_SECONDS, CALL_SECONDS, MAX_TOOL_CALLS, SYSTEM, AssistantUnavailable, env_value
+from .config import ANSWER_SECONDS, CALL_SECONDS, MAX_TOOL_CALLS, SOFTWARE, SYSTEM, AssistantUnavailable, env_value
 from .memory import MEMORY_TOOL, mood_of, parse_candidates, parse_extraction, remember
 from .onboarding import FACT_TOOLS, run_fact_tool
 from .providers import ModelRejected, key_for, post_events, post_json
@@ -189,7 +189,7 @@ def _answer(user, scope: Scope, question: str, coverage: dict, key: str, model: 
     mode = ('Write a concise answer for the screen that can also be summarized aloud. Use no emojis. '
             'Include phone numbers only if Boss explicitly asked to hear them. Leave fact proposals to Talk.' if voice else 'You are in chat. Use the chat style above.')
     mode = TALK_MODE if talk else mode
-    system = SYSTEM + '\n' + mode + '\nCurrent allowed branch coverage and request time: ' + json.dumps(coverage)
+    system = SYSTEM + '\n' + SOFTWARE + '\n' + mode + '\nCurrent allowed branch coverage and request time: ' + json.dumps(coverage)
     mood, candidates = 'neutral', []
     if memory is not None:
         tools.append(MEMORY_TOOL)
@@ -270,7 +270,7 @@ def _answer(user, scope: Scope, question: str, coverage: dict, key: str, model: 
                             data.pop('confirmation')
                     else:
                         data = run_tool(name, call.get('input'), user, scope)
-                        checked_data |= name != 'software_facts'
+                        checked_data = True
                     content['content'] = json.dumps(data, ensure_ascii=False)
                     if name == 'sales_trend':
                         charts.append(data)

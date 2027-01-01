@@ -32,6 +32,8 @@ def limit(name: str, default: str) -> Decimal:
 
 
 SYSTEM = Path(__file__).with_name('prompt.md').read_text(encoding='utf-8')
+# What the app can and cannot do today. Update it with every release.
+SOFTWARE = Path(__file__).with_name('software-facts.md').read_text(encoding='utf-8')
 MAX_TOOL_CALLS = 8
 # One model call may take 30 s and a whole answer 55 s. The web server gives a request 75 s (gunicorn --timeout).
 CALL_SECONDS = 30.0

@@ -16,9 +16,8 @@ TALK_MODE = (
     'a worry or a customer. Answer first, in one to three short spoken sentences and at most 45 words. Use no Markdown, lists, symbols or emojis. Round money to whole dirhams and say '
     '"dirhams". Say dates the way people speak. Name at most three customers, and offer the rest on screen. His words come from '
     'speech recognition: if they make no sense, ask him to say it again. When something small is unclear, ask one '
-    'short question instead of guessing. Never open with what you cannot do. When he wants something new or changed in the app, like the '
-    'idea, ask the one question that makes it clear, and offer the closest thing you can tell him now. Say plainly that '
-    'the app team has to build it, and never say that it is done, saved or sent. Never say the source, the branch or the update time: the screen shows them.'
+    'short question instead of guessing. Never open with what you cannot do. '
+    'Never say the source, the branch or the update time: the screen shows them.'
 )
 MALAYALAM = re.compile('[\u0D00-\u0D7F]')
 MALAYALAM_MODE = (
@@ -29,7 +28,9 @@ MALAYALAM_MODE = (
 )
 MALAYALAM_TALK = (
     ' This is spoken: use Malayalam letters only. Write every customer name and English word in Malayalam letters too '
-    '(asif villa 19 becomes ആസിഫ് വില്ല 19). Say ദിർഹം, and stay under 30 words.'
+    '(asif villa 19 becomes ആസിഫ് വില്ല 19). Say ദിർഹം, and stay under 30 words. Let the feeling be heard: short '
+    'sentences, and when it fits one small word such as കൊള്ളാം!, അടിപൊളി!, അയ്യോ or ശരി ബോസ്. Joy for good numbers, care for '
+    'worries. Not in every answer.'
 )
 FOOTER = re.compile(r'\n\s*\W*(?:source|data)\b[^\n]*:.*\Z', re.I | re.S)
 

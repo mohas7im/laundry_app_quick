@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
 from uuid import UUID
 
 from django.db.models import Avg, Count, Exists, F, OuterRef, Q, QuerySet
@@ -105,9 +104,6 @@ class Metrics:
                                     marked_collected=Count('pk', filter=Q(status=Order.Status.COLLECTED))),
                 'driver_activity': 'Unavailable in this release.'}
 
-    def software_facts(self) -> dict:
-        return {'facts': Path(__file__).with_name('software-facts.md').read_text(encoding='utf-8').strip()}
-
 
 @dataclass(frozen=True)
 class Tool:
@@ -203,7 +199,6 @@ TOOLS = {
     'orders_backlog': Tool(Metrics.orders_backlog, 'Production, ready, stale and recorded turnaround.', {}),
     'staff_activity': Tool(Metrics.staff_activity, 'Aggregate intake and status activity for a shop period.',
                            {'period': ANY_PERIOD}),
-    'software_facts': Tool(Metrics.software_facts, 'Read the software and operations runbook.', {}),
     'find_customers': Tool(find_customers, 'Search name, company name or phone. Returns contact and order totals.',
                            {'query': QUERY, 'type': choices(*Customer.Type.values), 'page_number': PAGE},
                            ('type', 'page_number')),
