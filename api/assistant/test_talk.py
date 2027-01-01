@@ -110,6 +110,14 @@ class TalkTests(Base):
         self.assertTrue(event['result']['answer'].endswith('Shall I tell you who still has to pay?'))
         self.assertTrue(event['result']['blocks'])
 
+    @patch('assistant.chat.post_events')
+    def test_malayalam_question_gets_a_malayalam_answer(self, provider):
+        provider.side_effect = lambda *args: stream('നന്നായി പോകുന്നു, ബോസ്.')
+        self.ask(question='ഡിസംബർ റിപ്പോർട്ട്', talk=True)
+        payload = provider.call_args.args[2]
+        self.assertIn('Malayalam letters only', payload['system'])
+        self.assertEqual(payload['max_tokens'], 1200)
+
     @patch('assistant.chat.post_events', side_effect=OSError)
     def test_a_failure_is_told_in_the_stream(self, provider):
         self.assertIn('error', self.ask(question='How much money is due?')[-1])
@@ -132,6 +140,10 @@ class TalkTests(Base):
 
 
 class SpeakableTests(SimpleTestCase):
+    def test_malayalam_keeps_its_own_words(self):
+        self.assertEqual(speakable('ബോസ്, **AED 1,908.05** കിട്ടാനുണ്ട്, 12% കൂടുതൽ.'),
+                         'ബോസ്, 1908 ദിർഹം കിട്ടാനുണ്ട്, 12 ശതമാനം കൂടുതൽ.')
+
     def test_reads_like_a_person(self):
         self.assertEqual(speakable('- **Sales:** AED 704.92, up 206.6% \U0001F680\n- Order #3242'),
                          'Sales: 705 dirhams, up 206.6 percent Order number 3242')

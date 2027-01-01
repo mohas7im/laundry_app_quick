@@ -72,8 +72,8 @@ export const assistantApi = {
     stream({ question, conversation_id, quick: options.quick, talk: options.talk, structured: true, plan_b: true,
       deep: !options.talk && DEEP.test(question) }, signal, onText),
   /** The words in a WAV recording. */
-  hear: (recording: Blob, signal: AbortSignal) =>
-    http.post<{ text: string }>(path + "talk/hear/", recording, { headers: { "Content-Type": "audio/wav" }, signal, timeout: 25_000 }),
+  hear: (recording: Blob, language: "en" | "ml", signal: AbortSignal) =>
+    http.post<{ text: string }>(path + "talk/hear/" + (language === "ml" ? "?lang=ml" : ""), recording, { headers: { "Content-Type": "audio/wav" }, signal, timeout: 25_000 }),
   /** Speech for a sentence, as MP3. */
   say: (text: string, signal: AbortSignal) =>
     apiClient.post<ArrayBuffer>(path + "talk/say/", { text }, { responseType: "arraybuffer", signal, timeout: 25_000 }).then(({ data }) => data),

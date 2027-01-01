@@ -25,7 +25,7 @@ from .models import BusinessFact, Conversation, IdeaDraft
 from .onboarding import confirm_fact
 from .realtime import start_voice, voice_lease, voice_tool
 from .records import FactSerializer, IdeaSerializer, share_idea
-from .talk import SAY_LIMIT, hear, say, talk_enabled
+from .talk import MALAYALAM, SAY_LIMIT, hear, say, talk_enabled
 from .throttles import ChatStreamThrottle, ChatThrottle, ShareThrottle, TalkThrottle, ToolThrottle
 from .tools import Metrics, Scope, run_tool
 from .welcome import welcome_for
@@ -109,7 +109,7 @@ class ChatView(OwnerAssistantView):
                 ))
             return result
 
-        ready = statement(request.user, scope, data['question'], coverage, data['talk']) if plain else None
+        ready = statement(request.user, scope, data['question'], coverage, data['talk']) if plain and not MALAYALAM.search(data['question']) else None
         return self.reply(request, scope, data, coverage, ready, options, finish)
 
     def reply(self, request, scope, data, coverage, ready, options, finish):
@@ -162,7 +162,8 @@ class HearView(OwnerAssistantView):
         audio = request.data
         if not isinstance(audio, bytes) or not audio.startswith(b'RIFF') or len(audio) > MAX_RECORDING:
             raise ValidationError('Send a WAV recording of at most 35 seconds.')
-        return BaseResult.ok({'text': hear(audio)}).to_response()
+        language = 'ml' if request.query_params.get('lang') == 'ml' else 'en'
+        return BaseResult.ok({'text': hear(audio, language)}).to_response()
 
 
 class SayInput(serializers.Serializer):

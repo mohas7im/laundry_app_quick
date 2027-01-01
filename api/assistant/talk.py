@@ -20,6 +20,16 @@ TALK_MODE = (
     'idea, ask the one question that makes it clear, and offer the closest thing you can tell him now. Say plainly that '
     'the app team has to build it, and never say that it is done, saved or sent. Never say the source, the branch or the update time: the screen shows them.'
 )
+MALAYALAM = re.compile('[\u0D00-\u0D7F]')
+MALAYALAM_MODE = (
+    'Boss is using Malayalam. Answer in natural everyday Kerala Malayalam, the way friends talk, never in formal or '
+    'translated Malayalam. Call him ബോസ്. Keep the usual English business words, written in Malayalam letters: സെയിൽസ്, '
+    'ഓർഡർ, ബിൽ, കസ്റ്റമർ, പേയ്മെന്റ്. Write figures with digits. Text inside blocks is in Malayalam too, but keep field '
+    'names and fixed values of the blocks in English.'
+)
+MALAYALAM_TALK = (
+    ' This is spoken: use Malayalam letters only, also for names and English words, say ദിർഹം, and stay under 30 words.'
+)
 FOOTER = re.compile(r'\n\s*\W*(?:source|data)\b[^\n]*:.*\Z', re.I | re.S)
 
 
@@ -37,10 +47,10 @@ def _service(path: str, kind: str, body: bytes, timeout: float) -> bytes:
                                    ErrorCode.NOT_CONFIGURED) from exc
 
 
-def hear(audio: bytes) -> str:
+def hear(audio: bytes, language: str = 'en') -> str:
     """The words in a WAV recording. The recording is not stored."""
     try:
-        text = json.loads(_service('/hear', 'audio/wav', audio, 20))['text']
+        text = json.loads(_service('/hear' + ('?lang=ml' if language == 'ml' else ''), 'audio/wav', audio, 20))['text']
     except (KeyError, TypeError, ValueError) as exc:
         raise AssistantUnavailable() from exc
     return text.strip()[:1500] if isinstance(text, str) else ''
@@ -56,6 +66,7 @@ def say(text: str) -> bytes:
 
 
 def dirhams(value: str) -> str:
+    """Whole dirhams, e.g. "1,908 dirhams"."""
     return f"{Decimal(value.replace(',', '')).quantize(Decimal(1), rounding=ROUND_HALF_UP):,} dirhams"
 
 
@@ -66,6 +77,10 @@ def speakable(text: str) -> str:
     text = re.sub(r'(?m)^\s*(?:[-*]|\d+\.|#+)\s+', '', text).replace('*', '').replace('`', '').replace('|', ' ')
     text = re.sub(r'AED\s*(\d[\d,]*(?:\.\d+)?)', lambda match: dirhams(match[1]), text)
     text = re.sub(r'(\d[\d,]*(?:\.\d+)?)\s*(?:AED|dirhams)\b', lambda match: dirhams(match[1]), text)
-    text = re.sub(r'\s*%', ' percent', text)
+    malayalam = MALAYALAM.search(text)
+    if malayalam:  # The Malayalam voice reads 1908, not 1,908.
+        text = re.sub(r'(\d[\d,]*(?:\.\d+)?)\s*ദിർഹം', lambda match: dirhams(match[1]), text)
+        text = re.sub(r'(?<=\d),(?=\d)', '', text.replace('dirhams', 'ദിർഹം'))
+    text = re.sub(r'\s*%', ' ശതമാനം' if malayalam else ' percent', text)
     text = re.sub(r'#\s*(?=\d)', 'number ', text)
     return re.sub(r'\s+', ' ', text).strip()

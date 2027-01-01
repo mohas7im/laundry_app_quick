@@ -3,10 +3,16 @@ import { isCancel } from "axios"
 
 import { getApiErrorMessage } from "@/lib/api/errors"
 import { assistantApi, AssistantError } from "./api"
-import { allLines, waitingFor } from "./waiting"
+import { allLines, isMalayalam, waitingFor } from "./waiting"
 
 export type TalkState = "off" | "starting" | "listening" | "hearing" | "thinking" | "speaking"
 /** Ask the assistant; `onText` gets the answer so far. Resolves with the whole spoken answer. */
+export type Language = "en" | "ml"
+const languageKey = "comfort-assistant-language"
+
+function savedLanguage(): Language {
+  try { return localStorage.getItem(languageKey) === "ml" ? "ml" : "en" } catch { return "en" }
+}
 type Ask = (question: string, signal: AbortSignal, onText: (text: string) => void) => Promise<string>
 
 const RATE = 16_000
@@ -59,6 +65,7 @@ function wav(chunks: Float32Array[], rate: number): Blob {
 
 /** "I want to add a new option in our": he is looking for the next word. */
 function unfinished(text: string): boolean {
+  if (isMalayalam(text)) return false  // Its speech recognition gives no full stops to go by.
   return !/[.?!]$/.test(text) || /\b(a|an|the|our|my|your|in|on|at|of|for|to|from|with|and|or|but|so|because|if|i|is|are|was|want|need|plan)[.,]*$/i.test(text)
 }
 
@@ -79,6 +86,8 @@ export function useTalk(ask: Ask) {
   const askRef = useRef(ask)
   const face = useRef<HTMLDivElement>(null)
   const listening = useRef(false)
+  const [language, setLanguage] = useState(savedLanguage)
+  const speech = useRef(language)
   const [state, setState] = useState<TalkState>("off")
   const [heard, setHeard] = useState("")
   const [spoken, setSpoken] = useState("")
@@ -128,8 +137,10 @@ export function useTalk(ask: Ask) {
 
   /** The waiting lines, one after the other, so that the server keeps its strength for the answers. */
   async function prepare(call: Call) {
-    for (const line of allLines) {
-      if (call.abort.signal.aborted) return
+    const language = speech.current
+    for (const line of allLines[language]) {
+      if (call.abort.signal.aborted || speech.current !== language) return
+      if (call.lines.has(line)) continue
       try {
         const buffer = await sound(call, line, call.abort.signal)
         call.lines.set(line, Promise.resolve(buffer))
@@ -166,9 +177,9 @@ export function useTalk(ask: Ask) {
       let question = call.held
       call.held = ""
       if (recording) {
-        const { text } = await assistantApi.hear(recording, signal)
+        const { text } = await assistantApi.hear(recording, speech.current, signal)
         if (signal.aborted) return
-        if (/\p{L}{2}/u.test(text)) {
+        if (/\p{L}[\p{L}\p{M}]/u.test(text)) {
           const first = !question
           question = `${question} ${text}`.trim()
           if (first && unfinished(text)) {
@@ -319,5 +330,16 @@ export function useTalk(ask: Ask) {
     listen(call)
   }
 
-  return { state, heard, spoken, error, face, start, stop, interrupt }
+  function speak(next: Language) {
+    speech.current = next
+    setLanguage(next)
+    try { localStorage.setItem(languageKey, next) } catch { /* For this visit only. */ }
+    const call = active.current
+    if (!call) return
+    void prepare(call)
+    setHeard(""); setSpoken(""); setError("")
+    if (!listening.current) interrupt()
+  }
+
+  return { language, speak, state, heard, spoken, error, face, start, stop, interrupt }
 }

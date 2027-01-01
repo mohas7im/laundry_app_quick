@@ -34,7 +34,8 @@ export function WhatsNew({ news }: { news: News[] }) {
       <h2>{item.title}</h2>
       <p>{item.text}</p>
       <div>
-        <Link to={item.link} onClick={() => rememberOwnerWorkspace("full")}>{item.link_label}</Link>
+        {item.link.endsWith(".html") ? <a href={item.link}>{item.link_label}</a>
+          : <Link to={item.link} onClick={() => { if (!item.link.startsWith("/owner")) rememberOwnerWorkspace("full") }}>{item.link_label}</Link>}
         <button type="button" onClick={() => dismiss(item.id)}>Got it</button>
       </div>
     </article>)}

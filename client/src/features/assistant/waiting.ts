@@ -48,11 +48,21 @@ const topics: Topic[] = [
 ]
 const general = ["Let me look, Boss.", "One moment, Boss.", "Good question. Let me check."]
 
+const malayalam = [
+  { match: /പണം|കിട്ടാന|തരാന|ബിൽ|പേയ്|ബാക്കി/, line: "ആരാണ് തരാനുള്ളത് എന്ന് നോക്കട്ടെ, ബോസ്." },
+  { match: /സെയിൽ|റിപ്പോർട്ട്|കണക്ക്|വരുമാന|ഇന്ന്|ഇന്നലെ|മാസ|ആഴ്ച/, line: "കണക്ക് ഒന്ന് നോക്കട്ടെ, ബോസ്." },
+  { match: /ഓർഡർ|ഡെലിവറി|റെഡി/, line: "ഓർഡറുകൾ ഒന്ന് നോക്കട്ടെ, ബോസ്." },
+  { match: /./, line: "ഒരു നിമിഷം, ബോസ്." },
+]
+
+export const isMalayalam = (text: string) => /[\u0D00-\u0D7F]/.test(text)
+
 export function waitingFor(question: string, turn: number): { line: string; small?: SmallQuestion } {
+  if (isMalayalam(question)) return { line: malayalam.find(({ match }) => match.test(question))!.line }
   const topic = topics.find(({ match }) => match.test(question))
   const lines = topic?.lines ?? general
   return { line: lines[turn % lines.length], small: topic?.small }
 }
 
 /** Every line above, so that the voice can have them ready before they are needed. */
-export const allLines = [...general, ...topics.flatMap(({ lines }) => lines)]
+export const allLines = { en: [...general, ...topics.flatMap(({ lines }) => lines)], ml: malayalam.map(({ line }) => line) }

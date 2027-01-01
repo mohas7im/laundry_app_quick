@@ -293,3 +293,6 @@ html:has(.assistant-conversation) { overscroll-behavior-y: none; }
 .assistant-talk small { color: #555c8a; font-size: 12.5px; }
 .assistant-talk-error { margin: 0 20px 14px; color: #8f1d1d; text-align: center; font-size: 14px; }
 .assistant-mascot { overflow: visible; }
+.assistant-talk-language { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: white; }
+.assistant .assistant-talk-language button { min-height: 44px; padding: 0 18px; border-radius: 999px; color: var(--assistant-navy); font-size: 15px; font-weight: 600; }
+.assistant .assistant-talk-language button[aria-pressed="true"] { background: var(--assistant-navy); color: white; }
