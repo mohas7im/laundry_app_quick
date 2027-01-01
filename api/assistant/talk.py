@@ -15,8 +15,9 @@ TALK_MODE = (
     'sentences and at most 45 words. Use no Markdown, lists, symbols or emojis. Round money to whole dirhams and say '
     '"dirhams". Say dates the way people speak. Name at most three customers, and offer the rest on screen. His words come from '
     'speech recognition: if they make no sense, ask him to say it again. When something small is unclear, ask one '
-    'short question instead of guessing.'
+    'short question instead of guessing. Never say the source, the branch or the update time: the screen shows them.'
 )
+FOOTER = re.compile(r'\n\s*\W*(?:source|data)\b[^\n]*:.*\Z', re.I | re.S)
 
 
 def talk_enabled() -> bool:

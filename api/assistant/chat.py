@@ -15,7 +15,7 @@ from .onboarding import FACT_TOOLS, run_fact_tool
 from .providers import ModelRejected, key_for, post_events, post_json
 from .response_blocks import DIVIDER, parse_response
 from .statements import find_period, spoken_statement, statement_period, write_statement
-from .talk import TALK_MODE
+from .talk import FOOTER, TALK_MODE
 from .tools import TOOLS, Scope, run_tool
 
 DEFAULT_MODEL = 'claude-opus-5-5'
@@ -219,6 +219,8 @@ def _answer(user, scope: Scope, question: str, coverage: dict, key: str, model: 
         if not calls and response.get('stop_reason') != 'tool_use':
             text = '\n'.join(block['text'] for block in blocks if block.get('type') == 'text'
                              and isinstance(block.get('text'), str)).strip()
+            if talk:
+                text = FOOTER.sub('', text).strip()
             if text:
                 presentation = {}
                 if structured and not voice:

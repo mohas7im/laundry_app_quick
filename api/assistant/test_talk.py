@@ -11,7 +11,7 @@ from reports.test_owner import NOW, at
 
 from .models import ConversationTurn, Usage
 from .response_blocks import DIVIDER
-from .talk import speakable
+from .talk import FOOTER, speakable
 from .tests import ENV, ROOT
 
 TALK = {**ENV, 'ASSISTANT_TALK_ENABLED': 'true', 'VOICE_URL': 'http://voice.test'}
@@ -30,6 +30,12 @@ def stream(*blocks, stop='end_turn'):
             yield {'type': 'content_block_delta', 'index': index,
                    'delta': {'type': 'input_json_delta', 'partial_json': json.dumps(arguments)}}
     yield {'type': 'message_delta', 'delta': {'stop_reason': stop}, 'usage': {'output_tokens': 20}}
+
+
+class FooterTests(SimpleTestCase):
+    def test_a_source_line_is_not_spoken(self):
+        self.assertEqual(FOOTER.sub('', 'All good, Boss.\n\nSource: one branch, live data.'), 'All good, Boss.')
+        self.assertEqual(FOOTER.sub('', 'Sales: 20 dirhams.\nWell done.'), 'Sales: 20 dirhams.\nWell done.')
 
 
 @patch.dict('os.environ', TALK)

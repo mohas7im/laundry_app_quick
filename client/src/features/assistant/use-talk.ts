@@ -177,7 +177,7 @@ export function useTalk(ask: Ask) {
       }, WAIT_LINE_MS)
       const write = (soFar: string, all: boolean) => {
         if (soFar.length < text.length) at = 0  // "Let me look" was replaced by the answer.
-        text = soFar
+        text = soFar.replace(/\n\s*\W*(source|data)\b[^\n]*:[\s\S]*$/i, "")  // for the eyes, not the ears
         const { parts, end } = sentences(text, at, all)
         at = end
         if (parts.length) { begun = true; window.clearTimeout(wait) }
